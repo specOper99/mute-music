@@ -1,0 +1,241 @@
+//! Command line for mute-music.
+#![allow(clippy::chunks_exact_to_as_chunks, clippy::too_many_arguments)]
+
+#[cfg(target_os = "linux")]
+mod live;
+mod media;
+mod opts;
+mod pace;
+mod serve;
+
+use mute_music::{
+    net::Net,
+    pool::Pool,
+    stream::{Config, Frame, Remover, RATE},
+};
+use opts::Opts;
+use std::io::{self, IsTerminal, Read, Write};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
+
+pub type Res<T> = Result<T, Box<dyn std::error::Error>>;
+
+fn main() {
+    let o = match Opts::parse(std::env::args().skip(1)) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("mute-music: {e}\nTry: mute-music help");
+            std::process::exit(2);
+        }
+    };
+    let r = match o.command.as_str() {
+        "live" => live(&o),
+        "clean" => clean(&o),
+        "serve" => serve::run(&o),
+        "pipe" => pipe(&o),
+        "bench" => bench(&o),
+        "version" => {
+            println!("mute-music {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        "help" | "" => {
+            print!("{}", opts::HELP);
+            Ok(())
+        }
+        other => Err(format!("unknown command '{other}'. Try: mute-music help").into()),
+    };
+    if let Err(e) = r {
+        eprintln!("mute-music: {e}");
+        std::process::exit(1);
+    }
+}
+
+/// The loaded network and thread pool, shared by everything in the process.
+#[derive(Clone)]
+pub struct Engine {
+    net: Arc<Net>,
+    pool: Arc<Pool>,
+}
+
+impl Engine {
+    pub fn new(threads: usize) -> Engine {
+        Engine { net: Arc::new(Net::new()), pool: Arc::new(Pool::new(threads)) }
+    }
+
+    pub fn remover(&self, cfg: Config) -> Remover {
+        Remover::new(self.net.clone(), self.pool.clone(), cfg)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn live(o: &Opts) -> Res<()> {
+    live::run(o)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn live(_: &Opts) -> Res<()> {
+    Err("live mode needs Linux with PipeWire. Use 'mute-music serve' and clean a browser tab instead".into())
+}
+
+fn clean(o: &Opts) -> Res<()> {
+    if o.args.is_empty() {
+        return Err("name at least one file, for example: mute-music clean talk.mp4".into());
+    }
+    if o.out.is_some() && o.args.len() > 1 {
+        return Err("--out works with one file at a time".into());
+    }
+    let engine = Engine::new(o.threads);
+    let mut failed = 0;
+    for name in &o.args {
+        if let Err(e) = clean_one(&engine, o, Path::new(name)) {
+            eprintln!("{name}: {e}");
+            failed += 1;
+        }
+    }
+    if failed > 0 {
+        return Err(format!("{failed} of {} files failed", o.args.len()).into());
+    }
+    Ok(())
+}
+
+fn clean_one(engine: &Engine, o: &Opts, src: &Path) -> Res<()> {
+    let info = media::probe(src)?;
+    let dst = o.out.as_ref().map_or_else(|| media::output_name(src, info.video), Into::into);
+    if dst.exists() {
+        if std::fs::canonicalize(&dst)? == std::fs::canonicalize(src)? {
+            return Err("the result would replace the original; choose another name with --out".into());
+        }
+        if !o.overwrite {
+            return Err(format!("{} already exists; add --overwrite to replace it", dst.display()).into());
+        }
+    }
+    let start = Instant::now();
+    let show = io::stderr().is_terminal();
+    let mut done = 0.0;
+    let never = std::sync::atomic::AtomicBool::new(false);
+    media::clean(engine, o.cfg, o.step, src, &dst, info.video, &never, |s| {
+        done = s;
+        if show && info.seconds > 0.0 {
+            eprint!("\r{:3.0} %  {:.1}x speed ", (s / info.seconds * 100.0).min(100.0), s / start.elapsed().as_secs_f64());
+        }
+    })?;
+    if show {
+        eprint!("\r\x1b[K");
+    }
+    println!("{}  ({done:.0} s of sound in {:.0} s)", dst.display(), start.elapsed().as_secs_f64());
+    Ok(())
+}
+
+fn bench(o: &Opts) -> Res<()> {
+    let mut threads = vec![1, 2, 4, 8, o.threads];
+    threads.sort();
+    threads.dedup();
+    println!("threads   live: share of real time   files: speed");
+    for n in threads.into_iter().filter(|&n| n <= std::thread::available_parallelism().map_or(1, |n| n.get())) {
+        let e = Engine::new(n);
+        let time = |cfg: Config, step: usize| {
+            let mut r = e.remover(cfg);
+            let x: Vec<Frame> = (0..step).map(|i| [((i * 7919 % 1013) as f32 / 1013.0 - 0.5); 2]).collect();
+            let mut out = vec![];
+            r.step(&x, &mut out);
+            let t = Instant::now();
+            r.step(&x, &mut out);
+            r.step(&x, &mut out);
+            t.elapsed().as_secs_f32() / 2.0
+        };
+        let live = time(Config::live(), RATE / 2) / 0.5 * 100.0;
+        let file = 2.0 / time(Config::files(), RATE * 2);
+        let ok = if live < 70.0 { "" } else { "  (needs a longer --delay)" };
+        println!("{n:7}   {live:21.0} %   {file:11.1}x{ok}");
+    }
+    Ok(())
+}
+
+/// Raw audio in, raw audio out: 32-bit float, stereo, 44100 Hz.
+fn pipe(o: &Opts) -> Res<()> {
+    let mut r = Engine::new(o.threads).remover(o.cfg);
+    filter(&mut r, o.step, io::stdin().lock(), io::stdout().lock(), |_| {})?;
+    Ok(())
+}
+
+/// Reads until `buf` is full or the input ends.
+pub fn read_full(r: &mut impl Read, buf: &mut [u8]) -> io::Result<usize> {
+    let mut n = 0;
+    while n < buf.len() {
+        match r.read(&mut buf[n..]) {
+            Ok(0) => break,
+            Ok(k) => n += k,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(n)
+}
+
+pub fn to_frames(b: &[u8], out: &mut Vec<Frame>) {
+    let f = |b: &[u8]| f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    out.extend(b.chunks_exact(8).map(|b| [f(b), f(&b[4..])]));
+}
+
+pub fn to_bytes(x: &[Frame], out: &mut Vec<u8>) {
+    out.extend(x.iter().flatten().flat_map(|v| v.to_le_bytes()));
+}
+
+/// Cleans a whole stream. The output has the same length and timing as the
+/// input. `progress` receives the number of samples written so far.
+pub fn filter(
+    r: &mut Remover, step: usize, mut input: impl Read, mut output: impl Write, mut progress: impl FnMut(u64),
+) -> io::Result<()> {
+    let step = step.min(r.cfg.max_step());
+    let mut skip = r.cfg.delay();
+    let mut flush = skip;
+    let mut bytes = vec![0u8; step * 8];
+    let (mut x, mut y, mut b, mut total) = (vec![], vec![], vec![], 0u64);
+    loop {
+        let n = read_full(&mut input, &mut bytes)?;
+        x.clear();
+        to_frames(&bytes[..n], &mut x);
+        let ended = n < bytes.len();
+        if ended {
+            // Push silence to get the last real samples out.
+            let pad = flush.min(step - x.len());
+            x.resize(x.len() + pad, [0.0; 2]);
+            flush -= pad;
+        }
+        y.clear();
+        r.step(&x, &mut y);
+        let drop = skip.min(y.len());
+        skip -= drop;
+        b.clear();
+        to_bytes(&y[drop..], &mut b);
+        output.write_all(&b)?;
+        total += (y.len() - drop) as u64;
+        progress(total);
+        if ended && flush == 0 {
+            return output.flush();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filter_keeps_length_and_timing() {
+        let e = Engine::new(2);
+        for n in [0usize, 10, 5_000, 20_000, 40_001] {
+            let x: Vec<Frame> = (0..n).map(|i| [(i as f32 * 0.05).sin() * 0.2; 2]).collect();
+            let mut input = vec![];
+            to_bytes(&x, &mut input);
+            let cfg = Config { window: 64 * 512, lookahead: 2048, passes: 1, music: 1.0, ..Config::default() };
+            let mut out = vec![];
+            filter(&mut e.remover(cfg), 10_000, &input[..], &mut out, |_| {}).unwrap();
+            assert_eq!(out.len(), input.len(), "{n} samples");
+            let mut y = vec![];
+            to_frames(&out, &mut y);
+            assert!(x.iter().zip(&y).all(|(a, b)| (a[0] - b[0]).abs() < 1e-5));
+        }
+    }
+}

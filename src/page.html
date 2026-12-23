@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mute Music</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230f766e'/><path d='M8 13v6M13 9v14M18 12v8M23 14v4' stroke='white' stroke-width='2.6' stroke-linecap='round'/></svg>">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f5f7f6,#101514);--card:light-dark(#fff,#1a211f);--ink:light-dark(#17211e,#e6edea);
+--soft:light-dark(#53625d,#9db0a9);--line:light-dark(#d5dedb,#2f3a37);--go:light-dark(#0f766e,#2dd4bf);--on:light-dark(#fff,#06201c);--bad:light-dark(#b42318,#ff9c8f)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:46rem;margin:0 auto;padding:2.5rem 1rem 4rem}h1{font-size:1.9rem;margin:0}h2{font-size:1.15rem;margin:0 0 .25rem}
+p{margin:.25rem 0 1rem;color:var(--soft)}section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:1.25rem;margin-top:1.25rem}
+button,.btn{font:inherit;font-weight:600;border:1px solid var(--line);background:transparent;color:inherit;border-radius:9px;padding:.55rem 1rem;cursor:pointer;text-decoration:none;display:inline-block}
+button.go,.btn.go{background:var(--go);border-color:var(--go);color:var(--on)}button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--go);outline-offset:2px}
+#drop{border:2px dashed var(--line);border-radius:12px;padding:1.6rem 1rem;text-align:center;display:block;cursor:pointer}#drop.over{border-color:var(--go)}
+#drop:focus-within{outline:3px solid var(--go);outline-offset:2px}#pick{position:absolute;opacity:0;width:1px;height:1px}
+ul{list-style:none;padding:0;margin:0}li{border-top:1px solid var(--line);padding:1rem 0 .25rem;margin-top:1rem}
+.row{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}.name{flex:1 1 9rem;overflow-wrap:anywhere;font-weight:600}
+progress{width:100%;height:.5rem;accent-color:var(--go);margin:.6rem 0}video,audio,canvas{width:100%;border-radius:10px;margin-top:.75rem}canvas{background:#000}
+.err{color:var(--bad)}label.range{display:flex;gap:.75rem;align-items:center;margin-top:1.25rem}label.check{display:flex;gap:.6rem;align-items:center;margin-top:.6rem}input[type=checkbox]{width:1.15rem;height:1.15rem;flex:none;accent-color:var(--go)}input[type=range]{flex:1;accent-color:var(--go)}output{min-width:3.2em;text-align:right;font-variant-numeric:tabular-nums}
+video.tap{position:fixed;right:0;bottom:0;width:2px;height:2px;margin:0;border-radius:0;pointer-events:none}.what:empty,[hidden]{display:none!important}
+</style>
+<main>
+<h1>Mute Music</h1>
+<p>Removes music. Keeps speech and other sounds. Everything is processed on the computer running this page.</p>
+<label class="range">Music left in<input id="keep" type="range" min="0" max="100" value="0"><output id="keepOut">0 %</output></label>
+<label class="check"><input id="sing" type="checkbox"> Keep singing that has no instruments (also use this for melodic recitation)</label>
+
+<section aria-labelledby="h-files">
+<h2 id="h-files">Clean a file</h2>
+<p>Audio or video. The picture is not changed.</p>
+<label id="drop"><input id="pick" type="file" multiple accept="audio/*,video/*,.mkv,.opus,.flac"><strong>Choose files</strong> or drop them here</label>
+<ul id="jobs" aria-live="polite"></ul>
+</section>
+
+<section aria-labelledby="h-live">
+<h2 id="h-live">Listen to a browser tab</h2>
+<p>Pick a tab and turn on “share tab audio”. You hear it here without the music, and see its picture in step with the sound.</p>
+<div class="row"><button class="go" id="start">Choose a tab</button><button id="stop" hidden>Stop</button><button id="full" hidden>Full screen</button><span id="say" role="status"></span></div>
+<canvas id="view" hidden></canvas>
+</section>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id), H = {"X-Mute-Music": "1"};
+$("keep").oninput = e => $("keepOut").textContent = e.target.value + " %";
+const wish = () => "keep=" + $("keep").value + ($("sing").checked ? "&singing=1" : "");
+async function call(method, path, body) {
+  const r = await fetch(path, {method, headers: H, body});
+  if (!r.ok) throw Error((await r.json().catch(() => ({}))).error || "The server did not answer properly.");
+  return r;
+}
+
+// ---- files
+function add(file) {
+  const li = document.createElement("li");
+  li.innerHTML = '<div class="row"><span class="name"></span><span class="what"></span><a class="btn go" hidden>Save</a><button>Remove</button></div><progress max="1" value="0"></progress>';
+  const [name, what, save, del] = li.querySelector(".row").children, bar = li.querySelector("progress");
+  name.textContent = file.name; bar.setAttribute("aria-label", "Progress for " + file.name);
+  del.setAttribute("aria-label", "Remove " + file.name);
+  $("jobs").prepend(li);
+  let id, gone = false;
+  const up = new XMLHttpRequest();
+  del.onclick = () => { gone = true; up.abort(); li.remove(); if (id) call("DELETE", "api/jobs/" + id).catch(() => {}); };
+  const fail = m => { bar.hidden = true; what.textContent = m; what.className = "what err"; };
+  up.open("POST", "api/jobs?" + wish());
+  up.setRequestHeader("X-Mute-Music", "1");
+  up.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
+  up.upload.onprogress = e => { what.textContent = "Uploading"; bar.value = e.loaded / e.total; };
+  up.onerror = () => fail("The upload was interrupted.");
+  up.onload = async () => {
+    let r = {}; try { r = JSON.parse(up.responseText); } catch {}
+    if (up.status != 201) return fail(r.error || "The upload failed.");
+    id = r.id;
+    if (gone) return call("DELETE", "api/jobs/" + id).catch(() => {});
+    for (let misses = 0; !gone;) {
+      let j;
+      try { j = await (await call("GET", "api/jobs/" + id)).json(); misses = 0; }
+      catch (e) { if (++misses > 5) return fail(e.message); await new Promise(f => setTimeout(f, 1000)); continue; }
+      if (j.state == "failed") return fail(j.error);
+      if (j.state == "done") {
+        bar.hidden = true; what.textContent = ""; name.textContent = j.name;
+        save.href = "api/jobs/" + id + "/file?save"; save.hidden = false;
+        const m = document.createElement(j.video ? "video" : "audio");
+        m.controls = true; m.preload = "metadata"; m.src = "api/jobs/" + id + "/file"; li.append(m);
+        return;
+      }
+      what.textContent = j.state == "waiting" ? "Waiting" : "Removing music " + Math.round(j.progress * 100) + " %";
+      bar.value = j.progress;
+      await new Promise(f => setTimeout(f, 400));
+    }
+  };
+  up.send(file);
+}
+$("pick").onchange = e => { [...e.target.files].forEach(add); e.target.value = ""; };
+const drop = $("drop");
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); [...e.dataTransfer.files].forEach(add); };
+
+// ---- live
+const WORKLET = `
+registerProcessor("take", class extends AudioWorkletProcessor {
+  constructor() { super(); this.b = new Int16Array(4096); this.n = 0; }
+  process([i]) {
+    const l = i[0], r = i[1] || l, k = l ? l.length : 128;
+    for (let j = 0; j < k; j++) {
+      const c = v => Math.max(-32768, Math.min(32767, Math.round(v * 32768)));
+      this.b[this.n++] = l ? c(l[j]) : 0; this.b[this.n++] = r ? c(r[j]) : 0;
+      if (this.n == 4096) { this.port.postMessage(this.b); this.b = new Int16Array(4096); this.n = 0; }
+    }
+    return true;
+  }
+});
+// Plays sample p of the stream exactly "delay" samples after it was taken.
+// Sound that arrives too late is skipped, so the delay never grows.
+registerProcessor("play", class extends AudioWorkletProcessor {
+  constructor(o) {
+    super(); this.q = []; this.end = 0; this.now = -o.processorOptions.delay; this.gaps = 0; this.dry = false;
+    this.port.onmessage = e => { this.q.push({at: this.end, d: e.data}); this.end += e.data.length / 2; };
+  }
+  process(_, [o]) {
+    for (let j = 0; j < o[0].length; j++, this.now++) {
+      while (this.q.length && this.now >= this.q[0].at + this.q[0].d.length / 2) this.q.shift();
+      const c = this.q[0], has = c && this.now >= c.at;
+      if (has) { const k = (this.now - c.at) * 2; o[0][j] = c.d[k] / 32768; o[1][j] = c.d[k + 1] / 32768; this.dry = false; }
+      else if (this.now >= 0 && !this.dry) { this.dry = true; this.port.postMessage(++this.gaps); }
+    }
+    return true;
+  }
+});`;
+let live = null;
+const say = (t, bad) => { $("say").textContent = t; $("say").className = bad ? "err" : ""; };
+if (!navigator.mediaDevices?.getDisplayMedia || !window.AudioWorkletNode) {
+  $("start").disabled = true;
+  say(isSecureContext ? "This browser cannot share tab audio. Use Chrome or Edge on a computer." : "Needs https, or open this page on the computer that runs it.");
+}
+async function start() {
+  // Stay on this page; a page in the background gets one frame a second.
+  const controller = window.CaptureController ? new CaptureController() : undefined;
+  controller?.setFocusBehavior?.("no-focus-change");
+  const media = await navigator.mediaDevices.getDisplayMedia({
+    ...(controller && {controller}),
+    video: {frameRate: 30},
+    audio: {suppressLocalAudioPlayback: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false},
+    systemAudio: "include", selfBrowserSurface: "exclude", surfaceSwitching: "exclude"
+  });
+  const me = live = {media, on: true};
+  try {
+    if (!media.getAudioTracks().length) throw Error("No sound was shared. Try again and turn on “share tab audio”.");
+    const s = me.session = await (await call("POST", "api/stream?" + wish())).json();
+    const ctx = me.ctx = new AudioContext({sampleRate: s.rate});
+    const url = URL.createObjectURL(new Blob([WORKLET], {type: "text/javascript"}));
+    await ctx.audioWorklet.addModule(url); URL.revokeObjectURL(url);
+    const extra = Math.round(s.rate * .1), delay = s.buffer + extra; // network and scheduling
+    const take = new AudioWorkletNode(ctx, "take", {numberOfOutputs: 0});
+    const play = new AudioWorkletNode(ctx, "play", {numberOfInputs: 0, outputChannelCount: [2], processorOptions: {delay}});
+    play.connect(ctx.destination); me.play = play;
+    play.port.onmessage = e => { me.gaps = e.data; };
+    let q = [], n = 0, busy = false;
+    const pump = async () => {
+      if (busy) return; busy = true;
+      try {
+        while (me.on && n >= s.step) {
+          const b = new Int16Array(Math.min(n, Math.floor(s.maxStep / 2048) * 2048) * 2);
+          let i = 0; while (i < b.length) { const c = q.shift(); b.set(c, i); i += c.length; n -= c.length / 2; }
+          const y = new Int16Array(await (await call("POST", "api/stream/" + s.id, b)).arrayBuffer());
+          play.port.postMessage(y, [y.buffer]);
+        }
+      } catch (e) { if (me.on) { stop(); say(e.message, true); } }
+      busy = false;
+    };
+    take.port.onmessage = e => { q.push(e.data); n += e.data.length / 2; pump(); };
+    me.source = ctx.createMediaStreamSource(new MediaStream(media.getAudioTracks())); me.source.connect(take);
+    await ctx.resume();
+    media.getTracks().forEach(t => t.onended = () => me.on && stop());
+    // The device's own delay (large for Bluetooth) is only known once it plays.
+    me.lag = () => (delay + s.trail) / s.rate + (ctx.outputLatency || ctx.baseLatency || 0);
+    picture(me);
+    $("start").hidden = true; $("stop").hidden = $("full").hidden = $("view").hidden = false;
+    $("stop").focus();
+    const tell = () => me.on && say("Listening, " + me.lag().toFixed(1) + " s behind the tab." + (me.gaps > 3 ? " The sound is breaking up; this computer or the network is too slow." : ""));
+    tell(); me.timer = setInterval(tell, 2000);
+  } catch (e) { stop(); throw e; }
+}
+// Shows the tab's picture as late as its sound. Frames wait in canvases that
+// are reused, so nothing is allocated while playing.
+function picture(me) {
+  const v = me.video = document.createElement("video"), c = $("view"), g = c.getContext("2d"), wait = [], spare = [];
+  v.muted = true; v.srcObject = new MediaStream(me.media.getVideoTracks()); v.play().catch(() => {});
+  // Browsers slow down videos that are not on the page to one frame a second.
+  v.className = "tap"; v.setAttribute("aria-hidden", "true"); document.body.append(v);
+  me.shown = me.taken = 0;
+  const grab = () => {
+    if (!me.on) return;
+    if (v.videoWidth && wait.length < 90) {
+      const k = Math.min(1, 1280 / v.videoWidth), w = Math.round(v.videoWidth * k), h = Math.round(v.videoHeight * k);
+      const f = spare.pop() || {c: document.createElement("canvas")};
+      if (f.c.width != w || f.c.height != h) { f.c.width = w; f.c.height = h; }
+      f.c.getContext("2d", {alpha: false}).drawImage(v, 0, 0, w, h); f.at = performance.now(); wait.push(f); me.taken++;
+    }
+    v.requestVideoFrameCallback ? v.requestVideoFrameCallback(grab) : setTimeout(grab, 33);
+  };
+  grab();
+  const draw = () => {
+    if (!me.on) return;
+    const due = performance.now() - me.lag() * 1000; let f;
+    while (wait.length && wait[0].at <= due) { if (f) spare.push(f); f = wait.shift(); }
+    if (f) {
+      if (c.width != f.c.width || c.height != f.c.height) { c.width = f.c.width; c.height = f.c.height; }
+      g.drawImage(f.c, 0, 0); spare.push(f); me.shown++;
+    }
+    requestAnimationFrame(draw);
+  };
+  draw();
+}
+function stop() {
+  const me = live; if (!me) return; live = null; me.on = false; clearInterval(me.timer);
+  me.media.getTracks().forEach(t => t.stop()); me.ctx?.close();
+  if (me.video) { me.video.srcObject = null; me.video.remove(); }
+  if (me.session) call("DELETE", "api/stream/" + me.session.id).catch(() => {});
+  $("start").hidden = false; $("stop").hidden = $("full").hidden = $("view").hidden = true; say("");
+}
+$("start").onclick = async () => {
+  $("start").disabled = true; say("");
+  try { await start(); } catch (e) { say(e.name == "NotAllowedError" ? "No tab was chosen." : e.message, true); }
+  $("start").disabled = false;
+};
+$("stop").onclick = () => { stop(); $("start").focus(); };
+$("full").onclick = () => $("view").requestFullscreen();
+</script>
+</html>
