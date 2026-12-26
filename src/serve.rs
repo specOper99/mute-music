@@ -4,7 +4,7 @@
 //! must carry the `X-Mute-Music` header, which other websites cannot send, so
 //! a page you visit cannot use your server behind your back.
 
-use crate::pace::{plan, tune, Plan};
+use crate::pace::{tune, Plan};
 use crate::{media, opts::Opts, Engine, Res};
 use mute_music::stream::{Config, Frame, Remover, RATE};
 use std::collections::HashMap;
@@ -37,8 +37,7 @@ struct Job {
     name: String,
     src: PathBuf,
     dst: PathBuf,
-    keep: f32,
-    singing: bool,
+    cfg: Config,
     state: State,
     progress: f64,
     error: String,
@@ -70,8 +69,7 @@ pub fn run(o: &Opts) -> Res<()> {
         .map_err(|e| format!("cannot listen on {}:{} ({e}); try another --port", o.host, o.port))?;
     let at = listener.local_addr()?;
     let engine = Engine::new(o.threads);
-    let (live, cost) = tune(&engine, Config::live(), false);
-    let pace = plan(&live, 1.0, cost);
+    let (live, pace, _) = tune(&engine, Config::live(), 1.0, false);
     let dir = work_dir(at.port())?;
     let (tx, rx) = mpsc::channel::<String>();
     let s = Arc::new(Server {
@@ -293,9 +291,11 @@ impl Server {
         v.and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).map_or(0.0, |v| v.clamp(0.0, 100.0) / 100.0)
     }
 
-    /// Whether to leave singing in.
-    fn singing(r: &Request) -> bool {
-        r.query.split('&').any(|p| p == "singing=1")
+    /// `base` with what the page asks for.
+    fn wish(r: &Request, base: Config) -> Config {
+        let sounds = r.query.split('&').find_map(|p| p.strip_prefix("sounds="));
+        let is = |s| sounds == Some(s);
+        Config { music: Self::keep(r), voices_only: is("voices"), more_sounds: is("more"), remove_singing: is("nosinging"), ..base }
     }
 
     // ------------------------------------------------------------ files
@@ -322,7 +322,7 @@ impl Server {
             return Err(io::Error::other("upload interrupted"));
         }
         let job = Job {
-            name, dst: PathBuf::new(), src, keep: Self::keep(r), singing: Self::singing(r), state: State::Waiting, progress: 0.0,
+            name, dst: PathBuf::new(), src, cfg: Self::wish(r, self.files), state: State::Waiting, progress: 0.0,
             error: String::new(), video: false, cancel: Arc::default(), touched: Instant::now(),
         };
         self.jobs.lock().unwrap().insert(id.clone(), job);
@@ -338,8 +338,8 @@ impl Server {
     }
 
     fn work(&self, id: &str) {
-        let (src, name, keep, singing, cancel) = match self.jobs.lock().unwrap().get(id) {
-            Some(j) => (j.src.clone(), j.name.clone(), j.keep, j.singing, j.cancel.clone()),
+        let (src, name, cfg, cancel) = match self.jobs.lock().unwrap().get(id) {
+            Some(j) => (j.src.clone(), j.name.clone(), j.cfg, j.cancel.clone()),
             None => return,
         };
         let r = (|| -> Res<()> {
@@ -350,7 +350,6 @@ impl Server {
             self.update(id, |j| {
                 (j.state, j.dst, j.name, j.video) = (State::Working, dst.clone(), title, info.video);
             });
-            let cfg = Config { music: keep, keep_singing: singing, ..self.files };
             media::clean(&self.engine, cfg, self.step, &src, &dst, info.video, &cancel, |s| {
                 self.update(id, |j| j.progress = if info.seconds > 0.0 { (s / info.seconds).min(1.0) } else { 0.0 });
             })
@@ -445,7 +444,7 @@ impl Server {
         if all.len() >= MAX_STREAMS {
             return problem("503 Service Unavailable", "too many people are listening right now");
         }
-        let cfg = Config { music: Self::keep(r), keep_singing: Self::singing(r), ..self.live };
+        let cfg = Self::wish(r, self.live);
         let id = new_id();
         let s = Session { remover: Mutex::new(self.engine.remover(cfg)), touched: Mutex::new(Instant::now()) };
         all.insert(id.clone(), Arc::new(s));

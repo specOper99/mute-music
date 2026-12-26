@@ -1,6 +1,7 @@
 //! Command-line options.
 
 use mute_music::stream::{Config, RATE};
+use mute_music::voice::Size;
 
 pub const HELP: &str = "\
 mute-music - removes music from anything you play, keeps speech and sounds
@@ -17,9 +18,17 @@ Usage:
 
 Options:
   --keep-music PERCENT   leave some of the music in (default 0)
-  --keep-singing         leave in singing that has no instruments with it
-  --threads N            processor threads to use (default: half of them, up to
-                         8 for files and 4 for live and serve)
+  --voices-only          keep voices and nothing else: lets the least music
+                         through, but footsteps, doors and applause go too
+  --more-sounds          keep more of the deep and quiet sounds that can go with
+                         the music while nobody speaks, but let more music
+                         through and need more work
+  --small                use only small networks: a fifth of the work, a little
+                         more music left. Live mode picks this by itself if the
+                         full setting takes too long for the delay
+  --remove-singing       treat singing as music: songs go mostly quiet
+  --threads N            processor threads to use (default: half of them, up
+                         to 8)
 
 live:
   --delay SECONDS        total delay to aim for (default 1.0)
@@ -35,8 +44,8 @@ serve:
   --host ADDRESS         address to listen on (default 127.0.0.1, this computer
                          only; use 0.0.0.0 to allow other devices)
 
-Singing counts as music. Melodic recitation can sound like singing to this
-program; use --keep-singing for it.
+Every voice is kept, also singing and shouting. With --remove-singing, melodic
+recitation may be silenced too, because it can sound like singing.
 ";
 
 #[derive(Debug, Clone)]
@@ -94,7 +103,12 @@ impl Opts {
                 "-h" | "--help" => o.command = "help".into(),
                 "--version" => o.command = "version".into(),
                 "--keep-music" => o.cfg.music = number(&a, &val()?, 0.0, 100.0)? / 100.0,
-                "--keep-singing" => o.cfg.keep_singing = true,
+                "--small" => o.cfg.size = Size::Small,
+                "--voices-only" => o.cfg.voices_only = true,
+                "--more-sounds" => o.cfg.more_sounds = true,
+                // Became the default; still accepted.
+                "--less-music" => o.cfg.more_sounds = false,
+                "--remove-singing" => o.cfg.remove_singing = true,
                 "--threads" => o.threads = number(&a, &val()?, 1.0, 64.0)? as usize,
                 "--delay" => o.delay = number(&a, &val()?, 0.2, 5.0)?,
                 "--output" => o.output = Some(val()?),
@@ -117,12 +131,16 @@ impl Opts {
         o.fixed = window.is_some();
         o.cfg.window = window.unwrap_or(base.window);
         o.cfg.lookahead = lookahead.unwrap_or(base.lookahead);
+        if o.cfg.voices_only && o.cfg.remove_singing {
+            return Err("use either --voices-only or --remove-singing".into());
+        }
+        if o.cfg.more_sounds && (o.cfg.voices_only || o.cfg.remove_singing) {
+            return Err("use --more-sounds without --voices-only or --remove-singing".into());
+        }
         if o.threads == 0 {
             // Half the logical cores is one thread per physical core on most
-            // PCs. Live steps are short, and more than 4 threads were measured
-            // to double the processor use without finishing any sooner.
-            let most = if matches!(o.command.as_str(), "live" | "serve") { 4 } else { 8 };
-            o.threads = (cores / 2).clamp(1, most);
+            // PCs.
+            o.threads = (cores / 2).clamp(1, 8);
         }
         if o.step == 0 {
             o.step = RATE * 2;
@@ -150,12 +168,15 @@ mod tests {
         assert_eq!(o.args, ["a.mp3", "b.mp3", "--odd.mp3"]);
         let live = parse("live").unwrap();
         assert_eq!(live.cfg.lookahead, Config::live().lookahead);
-        assert!((1..=4).contains(&live.threads));
+        assert!((1..=8).contains(&live.threads));
+        assert!(!live.cfg.finds_music());
+        assert!(parse("live --more-sounds").unwrap().cfg.finds_music());
+        assert!(!parse("live --less-music").unwrap().cfg.finds_music(), "the old name of the default");
     }
 
     #[test]
     fn rejects_nonsense() {
-        for s in ["clean --what", "live --delay", "live --delay soon", "live --delay NaN", "--threads 0", "pipe --window 1 --lookahead 1"] {
+        for s in ["clean --what", "live --delay", "live --delay soon", "live --delay NaN", "--threads 0", "live --voices-only --remove-singing", "live --more-sounds --voices-only", "pipe --window 1 --lookahead 1"] {
             assert!(parse(s).is_err(), "{s}");
         }
     }

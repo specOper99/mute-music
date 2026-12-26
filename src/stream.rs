@@ -9,12 +9,16 @@ use crate::fft::{Cpx, Fft, N};
 use crate::net::{Net, Work, BINS, PASSES};
 use crate::pool::Pool;
 use crate::singing::Gate;
-use std::sync::Arc;
+use crate::voice::{self, Size, Voice};
+use std::sync::{Arc, OnceLock};
 
 pub const RATE: usize = 44100;
 const HOP: usize = 512;
 /// Quieter than this (about -80 dBFS) counts as silence and is passed through.
 const SILENCE: f32 = 1e-4;
+/// What the voice network should hear before the sound it is asked about, at
+/// least (0.3 s). For speech, more was measured to gain nothing.
+const BEFORE: usize = 12 * voice::HOP;
 
 /// One stereo sample.
 pub type Frame = [f32; 2];
@@ -31,8 +35,18 @@ pub struct Config {
     pub passes: usize,
     /// How much of the music is left in: 0 removes it, 1 changes nothing.
     pub music: f32,
-    /// Leave singing without instruments in.
-    pub keep_singing: bool,
+    /// Which network finds the voices. With `Full`, the small one is asked too,
+    /// and only what both of them hear counts.
+    pub size: Size,
+    /// Keep nothing but voices: no footsteps, doors or applause.
+    pub voices_only: bool,
+    /// Take the music out with the older network, which finds the music instead
+    /// of the sounds. It loses fewer deep or quiet sounds, but lets more music
+    /// through and needs more work. Without this, `Small` is one network that
+    /// does everything.
+    pub more_sounds: bool,
+    /// Treat singing as music. Otherwise every voice is kept.
+    pub remove_singing: bool,
     /// Future context for telling singing from speech, in samples.
     pub ahead: usize,
 }
@@ -46,7 +60,7 @@ impl Default for Config {
 impl Config {
     /// For listening live: little delay.
     pub const fn live() -> Config {
-        Config { window: 344 * HOP, lookahead: 8 * HOP, fade: 2 * HOP, passes: PASSES, music: 0.0, keep_singing: false, ahead: 0 }
+        Config { window: 344 * HOP, lookahead: 8 * HOP, fade: 2 * HOP, passes: PASSES, music: 0.0, size: Size::Full, voices_only: false, more_sounds: false, remove_singing: false, ahead: 0 }
     }
 
     /// The same with a quarter less work, for slower computers.
@@ -64,8 +78,14 @@ impl Config {
         self.window - self.lookahead - self.fade - N
     }
 
+    /// Whether the network that finds music is used; only that one needs the whole
+    /// window.
+    pub fn finds_music(&self) -> bool {
+        self.remove_singing || self.more_sounds && !self.voices_only
+    }
+
     fn finds_singing(&self) -> bool {
-        !self.keep_singing && self.music < 1.0
+        self.remove_singing && self.music < 1.0
     }
 
     /// Samples by which the output of a step trails its input.
@@ -74,13 +94,39 @@ impl Config {
     }
 }
 
+/// The networks, shared by everything that removes music and loaded when first
+/// needed.
+#[derive(Default)]
+pub struct Nets {
+    music: OnceLock<Net>,
+    small: OnceLock<Voice>,
+    full: OnceLock<Voice>,
+    sounds: OnceLock<Voice>,
+}
+
+impl Nets {
+    fn voice(&self, size: Size) -> &Voice {
+        match size {
+            Size::Small => &self.small,
+            Size::Full => &self.full,
+        }
+        .get_or_init(|| Voice::new(size))
+    }
+}
+
 pub struct Remover {
-    net: Arc<Net>,
+    nets: Arc<Nets>,
     pool: Arc<Pool>,
     pub cfg: Config,
     fft: Fft,
     hann: Vec<f32>,
     work: Work,
+    voice_work: voice::Work,
+    voices_new: Vec<Frame>,
+    voices_two: Vec<Frame>,
+    /// The voices in the window; silent where they are not known.
+    voices: Vec<Frame>,
+    rest: Vec<Frame>,
     /// Last `window` input samples.
     hist: Vec<Frame>,
     /// End of the previous step's output, to be crossfaded with the next.
@@ -94,18 +140,23 @@ pub struct Remover {
 }
 
 impl Remover {
-    pub fn new(net: Arc<Net>, pool: Arc<Pool>, cfg: Config) -> Remover {
+    pub fn new(nets: Arc<Nets>, pool: Arc<Pool>, cfg: Config) -> Remover {
         assert!(cfg.window.is_multiple_of(HOP) && cfg.window > cfg.lookahead + cfg.fade + N);
         let hann = (0..N)
             .map(|i| (0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / N as f64).cos()) as f32)
             .collect();
         Remover {
-            net,
+            nets,
             pool,
             cfg,
             fft: Fft::new(),
             hann,
             work: Work::default(),
+            voice_work: voice::Work::default(),
+            voices_new: vec![],
+            voices_two: vec![],
+            voices: vec![[0.0; 2]; cfg.window],
+            rest: vec![],
             hist: vec![[0.0; 2]; cfg.window],
             tail: vec![[0.0; 2]; cfg.fade],
             z: vec![],
@@ -126,6 +177,8 @@ impl Remover {
             return;
         }
         self.hist.copy_within(n.., 0);
+        self.voices.copy_within(n.., 0);
+        self.voices[w - n..].fill([0.0; 2]);
         // Broken input must not poison the stream.
         for (h, x) in self.hist[w - n..].iter_mut().zip(input) {
             *h = x.map(|v| if v.is_finite() { v.clamp(-8.0, 8.0) } else { 0.0 });
@@ -149,13 +202,113 @@ impl Remover {
         let from = out.len();
         out.extend_from_slice(&self.buf[..n]);
         if let Some(g) = &mut self.gate {
-            g.process(&mut out[from..]);
+            g.process(&mut out[from..], &self.hist[start..start + n]);
         }
         self.tail.copy_from_slice(&self.buf[n..]);
     }
 
-    /// Runs the network on the window; leaves cleaned `start..end` in `buf`.
+    /// Cleans `start..end` of the window and leaves the result in `buf`. The
+    /// voices are taken out first; the next network then only has to tell music
+    /// from the other sounds, so whatever it gets wrong cannot harm a voice.
     fn clean(&mut self, start: usize, end: usize) {
+        // The small network that keeps all sounds needs no help with the voices.
+        let alone = !self.cfg.finds_music() && !self.cfg.voices_only && self.cfg.size == Size::Small;
+        if !self.cfg.remove_singing && !alone {
+            self.find_voices(start);
+        }
+        if self.cfg.voices_only {
+            let left = self.cfg.music;
+            self.buf.clear();
+            let both = self.hist[start..end].iter().zip(&self.voices[start..end]);
+            self.buf.extend(both.map(|(x, v)| std::array::from_fn(|c| v[c] + left * (x[c] - v[c]))));
+            return;
+        }
+        if self.cfg.finds_music() {
+            self.remove_music(start, end);
+            for (b, v) in self.buf.iter_mut().zip(&self.voices[start..end]) {
+                *b = [b[0] + v[0], b[1] + v[1]];
+            }
+            return;
+        }
+        let from = self.context(start);
+        self.rest.clear();
+        self.rest.extend(self.hist[from..].iter().zip(&self.voices[from..]).map(|(x, v)| [x[0] - v[0], x[1] - v[1]]));
+        self.nets.sounds.get_or_init(Voice::sounds).extract(&self.pool, &mut self.voice_work, &self.rest, &mut self.voices_new);
+        let left = self.cfg.music;
+        let i = start - from..end - from;
+        self.buf.clear();
+        let parts = self.voices[start..end].iter().zip(&self.rest[i.clone()]).zip(&self.voices_new[i]);
+        self.buf.extend(parts.map(|((v, x), s)| std::array::from_fn(|c| v[c] + s[c] + left * (x[c] - s[c]))));
+    }
+
+    /// Where a network should start listening to be asked about `start`. These
+    /// networks need less of the past than the window holds.
+    fn context(&self, start: usize) -> usize {
+        let w = self.cfg.window;
+        let want = (w - start + BEFORE).div_ceil(voice::HOP) + 1;
+        let most = (w / voice::HOP + 1) / voice::GRAIN * voice::GRAIN;
+        w - (want.next_multiple_of(voice::GRAIN).min(most) - 1) * voice::HOP
+    }
+
+    /// Updates `voices` from `start` on. This network needs less of the past
+    /// than the other one, so it gets a shorter window.
+    fn find_voices(&mut self, start: usize) {
+        let w = self.cfg.window;
+        let from = self.context(start);
+        let x = &self.hist[from..];
+        self.nets.voice(self.cfg.size).extract(&self.pool, &mut self.voice_work, x, &mut self.voices_new);
+        let from = start.max(from) - from;
+        if self.cfg.size == Size::Full {
+            self.nets.voice(Size::Small).extract(&self.pool, &mut self.voice_work, x, &mut self.voices_two);
+            self.agree(from);
+        }
+        let new = &self.voices_new[from..];
+        self.voices[w - new.len()..].copy_from_slice(new);
+    }
+
+    /// Keeps the quieter of `voices_new` and `voices_two` at every moment and
+    /// frequency, from sample `from` on. The networks make different mistakes,
+    /// so music that one of them lets through is mostly caught by the other.
+    fn agree(&mut self, from: usize) {
+        let (a, b) = (&mut self.voices_new, &self.voices_two);
+        let len = a.len();
+        let mut sum = vec![[0.0f32; 3]; len - from];
+        let (mut za, mut zb) = ([Cpx::default(); N], [Cpx::default(); N]);
+        for f in from / HOP..=len / HOP {
+            let at = (f * HOP) as isize - (N / 2) as isize;
+            let place = |i: usize| {
+                let p = (at + i as isize).unsigned_abs();
+                if p < len { p } else { 2 * (len - 1) - p }
+            };
+            for i in 0..N {
+                let (p, h) = (place(i), self.hann[i]);
+                za[i] = Cpx { re: a[p][0] * h, im: a[p][1] * h };
+                zb[i] = Cpx { re: b[p][0] * h, im: b[p][1] * h };
+            }
+            self.fft.forward(&mut za);
+            self.fft.forward(&mut zb);
+            for k in 0..=N / 2 {
+                let j = (N - k) % N;
+                let (x, y) = (split([za[k], za[j]]), split([zb[k], zb[j]]));
+                let size = |v: Cpx| v.re * v.re + v.im * v.im;
+                [za[k], za[j]] = join(std::array::from_fn(|c| if size(x[c]) < size(y[c]) { x[c] } else { y[c] }));
+            }
+            self.fft.inverse(&mut za);
+            for i in 0..N {
+                let p = at + i as isize - from as isize;
+                if let Some(s) = usize::try_from(p).ok().and_then(|p| sum.get_mut(p)) {
+                    let h = self.hann[i];
+                    *s = [s[0] + za[i].re * h, s[1] + za[i].im * h, s[2] + h * h];
+                }
+            }
+        }
+        for (a, s) in a[from..].iter_mut().zip(&sum) {
+            *a = [s[0] / s[2].max(1e-6), s[1] / s[2].max(1e-6)];
+        }
+    }
+
+    /// Removes music from what is left without the voices.
+    fn remove_music(&mut self, start: usize, end: usize) {
         let w = self.cfg.window;
         let frames = w / HOP + 1;
         self.z.resize(frames * N, Cpx::default());
@@ -167,8 +320,9 @@ impl Remover {
                 // Mirror the signal at both ends of the window.
                 let p = (f * HOP + i) as isize - (N / 2) as isize;
                 let p = p.unsigned_abs();
-                let s = self.hist[if p < w { p } else { 2 * (w - 1) - p }];
-                *z = Cpx { re: s[0] * h, im: s[1] * h };
+                let p = if p < w { p } else { 2 * (w - 1) - p };
+                let (s, v) = (self.hist[p], self.voices[p]);
+                *z = Cpx { re: (s[0] - v[0]) * h, im: (s[1] - v[1]) * h };
             }
             self.fft.forward(z);
             // Left is in the real part and right in the imaginary part; their
@@ -180,7 +334,7 @@ impl Remover {
                 im[k] = 0.25 * (a.im - b.im - a.re + b.re);
             }
         }
-        self.net.run(&self.pool, &mut self.work, &self.spec, &mut self.mask, self.cfg.passes);
+        self.nets.music.get_or_init(Net::new).run(&self.pool, &mut self.work, &self.spec, &mut self.mask, self.cfg.passes);
 
         self.buf.clear();
         self.buf.resize(end - start, [0.0; 2]);
@@ -238,12 +392,47 @@ impl Remover {
     }
 }
 
+/// Left and right at one frequency, from bins `k` and `N - k` of a transform
+/// that had left in its real and right in its imaginary part.
+fn split([a, b]: [Cpx; 2]) -> [Cpx; 2] {
+    [
+        Cpx { re: 0.5 * (a.re + b.re), im: 0.5 * (a.im - b.im) },
+        Cpx { re: 0.5 * (a.im + b.im), im: 0.5 * (b.re - a.re) },
+    ]
+}
+
+/// The opposite of [`split`].
+fn join([l, r]: [Cpx; 2]) -> [Cpx; 2] {
+    [Cpx { re: l.re - r.im, im: l.im + r.re }, Cpx { re: l.re + r.im, im: r.re - l.im }]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn splits_and_joins_left_and_right() {
+        let x = [Cpx { re: 0.3, im: -0.7 }, Cpx { re: 1.1, im: 0.2 }];
+        let y = join(split(x));
+        assert!(x.iter().zip(y).all(|(a, b)| (a.re - b.re).abs() < 1e-6 && (a.im - b.im).abs() < 1e-6));
+    }
+
+    #[test]
+    fn agreement_keeps_the_quieter_side() {
+        let mut r = remover(Config::live());
+        let tone = |i: usize, f: f32| (i as f32 * f).sin() * 0.5;
+        let n = 20 * HOP;
+        // Both hear the low tone on the left; only the first hears the rest.
+        r.voices_new = (0..n).map(|i| [tone(i, 0.05) + tone(i, 0.5), tone(i, 0.2)]).collect();
+        r.voices_two = (0..n).map(|i| [tone(i, 0.05), 0.0]).collect();
+        r.agree(4 * HOP);
+        for (i, v) in r.voices_new.iter().enumerate().take(n - 2 * HOP).skip(5 * HOP) {
+            assert!((v[0] - tone(i, 0.05)).abs() < 0.01 && v[1].abs() < 0.01, "sample {i}: {v:?}");
+        }
+    }
+
     fn remover(cfg: Config) -> Remover {
-        Remover::new(Arc::new(Net::new()), Arc::new(Pool::new(4)), cfg)
+        Remover::new(Arc::new(Nets::default()), Arc::new(Pool::new(4)), cfg)
     }
 
     fn noise(n: usize) -> Vec<Frame> {
@@ -263,10 +452,12 @@ mod tests {
     fn keeping_all_music_changes_nothing_and_stays_aligned() {
         // Just under 1.0 so the network and both transforms really run.
         let x = noise(50_000);
-        let y = remover(Config { music: 0.999_999, ..small() }).process_all(&x, 9_000, |_| {});
-        assert_eq!(x.len(), y.len());
-        let err = x.iter().zip(&y).map(|(a, b)| (a[0] - b[0]).abs().max((a[1] - b[1]).abs())).fold(0.0, f32::max);
-        assert!(err < 1e-3, "largest error {err}");
+        for more_sounds in [false, true] {
+            let y = remover(Config { music: 0.999_999, more_sounds, ..small() }).process_all(&x, 9_000, |_| {});
+            assert_eq!(x.len(), y.len());
+            let err = x.iter().zip(&y).map(|(a, b)| (a[0] - b[0]).abs().max((a[1] - b[1]).abs())).fold(0.0, f32::max);
+            assert!(err < 1e-3, "largest error {err}");
+        }
     }
 
     #[test]

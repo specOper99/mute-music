@@ -7,3 +7,4 @@ pub mod net;
 pub mod pool;
 pub mod singing;
 pub mod stream;
+pub mod voice;

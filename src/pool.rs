@@ -127,19 +127,19 @@ impl Drop for Pool {
 }
 
 /// A buffer that parallel tasks write to in non-overlapping pieces.
-pub struct Shards<'a>(*mut f32, usize, std::marker::PhantomData<&'a mut [f32]>);
+pub struct Shards<'a, T>(*mut T, usize, std::marker::PhantomData<&'a mut [T]>);
 // SAFETY: see `piece`; callers promise that pieces do not overlap.
-unsafe impl Sync for Shards<'_> {}
+unsafe impl<T: Send> Sync for Shards<'_, T> {}
 
-impl<'a> Shards<'a> {
-    pub fn new(x: &'a mut [f32]) -> Self {
+impl<'a, T> Shards<'a, T> {
+    pub fn new(x: &'a mut [T]) -> Self {
         Shards(x.as_mut_ptr(), x.len(), std::marker::PhantomData)
     }
 
     /// # Safety
     /// Pieces in use at the same time must not overlap.
     #[allow(clippy::mut_from_ref)]
-    pub unsafe fn piece(&self, start: usize, len: usize) -> &mut [f32] {
+    pub unsafe fn piece(&self, start: usize, len: usize) -> &mut [T] {
         assert!(start + len <= self.1);
         std::slice::from_raw_parts_mut(self.0.add(start), len)
     }

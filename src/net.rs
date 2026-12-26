@@ -34,7 +34,7 @@ fn bands() -> Vec<usize> {
 
 // ---------------------------------------------------------------- weights
 
-struct Weights(HashMap<String, (Vec<usize>, Vec<f32>)>);
+pub(crate) struct Weights(HashMap<String, (Vec<usize>, Vec<f32>)>);
 
 fn half(h: u16) -> f32 {
     let (s, e, m) = ((h as u32 >> 15) << 31, (h >> 10) & 31, (h & 1023) as f32);
@@ -43,7 +43,7 @@ fn half(h: u16) -> f32 {
 }
 
 impl Weights {
-    fn parse(mut d: &[u8]) -> Weights {
+    pub(crate) fn parse(mut d: &[u8]) -> Weights {
         fn take<'a>(d: &mut &'a [u8], n: usize) -> &'a [u8] {
             let (a, b) = d.split_at(n);
             *d = b;
@@ -65,8 +65,13 @@ impl Weights {
         Weights(map)
     }
 
+    /// Shape and numbers of one tensor.
+    pub(crate) fn take(&mut self, name: &str) -> (Vec<usize>, Vec<f32>) {
+        self.0.remove(name).unwrap_or_else(|| panic!("missing weight {name}"))
+    }
+
     fn get(&mut self, name: String) -> Vec<f32> {
-        self.0.remove(&name).unwrap_or_else(|| panic!("missing weight {name}")).1
+        self.take(&name).1
     }
 
     fn dense(&mut self, name: String, bias: bool) -> Dense {

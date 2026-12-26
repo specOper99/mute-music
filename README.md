@@ -1,14 +1,15 @@
 # mute-music
 
-Removes the music from anything you play and keeps the speech and the other
-sounds: footsteps, doors, rain, crowds.
+Removes the instruments from anything you play and keeps every voice, spoken,
+shouted or sung. Other sounds (footsteps, doors, rain, crowds) stay too, unless
+you ask for voices only.
 
 * **Live**, for everything a Linux computer plays, with the picture kept in step
 * **Files**: videos and recordings, without touching the picture
 * **Web page** you host yourself, to clean files from any phone or computer, or
   to listen to a browser tab without its music
 
-It is one program of about 4 MB with the model inside. It needs no graphics
+It is one program of about 67 MB with the models inside. It needs no graphics
 card, no Python and no internet connection. Nothing you play leaves your
 computer.
 
@@ -35,14 +36,18 @@ behind.
 
 The sound arrives about one second late, because the model needs to hear a
 moment before it can judge it. The device announces this delay, so players that
-ask for it (Chrome does) shift the picture to match. If yours does not, set its audio delay by hand.
+ask for it (Chrome does) shift the picture to match. If yours does not, set its
+audio delay by hand.
 Calls and games are not a good fit: they cannot wait a second.
 
 | Option | Meaning |
 |---|---|
-| `--delay 2` | longer delay, much less processor use (see below) |
+| `--voices-only` | keep voices and nothing else: lets the least music through |
+| `--more-sounds` | keep more of the deep and quiet sounds that can go with the music, but let more music through |
+| `--delay 2` | longer delay: leaves time for the better voice models |
 | `--keep-music 20` | leave 20 % of the music in |
-| `--keep-singing` | leave in singing that has no instruments with it |
+| `--small` | use one small model for everything: a fifth of the work, a little more music left |
+| `--remove-singing` | treat singing as music, so songs go mostly quiet |
 | `--no-default` | only for apps you point at "No Music" yourself |
 | `--output NAME` | play through another device (names: `wpctl status -n`) |
 
@@ -79,68 +84,70 @@ standard input to standard output, with unchanged length and timing.
 
 ## How well it works
 
-Measured with `tools/evaluate.py` on six one-minute mixes of speech, effects
-and music (English test set of Divide and Remaster v3):
+For the cleanest result, use:
 
-| | Result |
-|---|---|
-| Speech and effects compared with the untouched mix | 7.4 dB cleaner on average (1.3 to 11.7 dB) |
-| Music where nothing else plays (four of the six mixes) | 44 dB quieter on average, which is close to silent |
-| Sound that has no music in it | nearly unchanged (error 38 dB below the sound) |
+```bash
+mute-music live --voices-only --delay 2
+```
 
-These are the settings for files. Live mode looks less far ahead and scores
-about 1 dB lower.
+Measured with live settings on 24 mixes of 10 seconds for each kind, with
+speech, sounds and music that were kept out of our own training. "Music left"
+counts only spots where the music is much louder than the rest (lower is
+better); "sounds lost" is how much quieter other sounds get while music plays
+and nobody speaks (0 is best):
+
+| | Music left behind speech | Music left behind other sounds | Sounds lost | Music alone |
+|---|---|---|---|---|
+| default | -19.8 dB | -18.1 dB | 2.0 dB | -36 dB |
+| `--small` | -18.9 dB | -17.6 dB | 2.2 dB | -43 dB |
+| `--more-sounds` | -18.3 dB | -15.0 dB | 0.7 dB | -31 dB |
+| `--more-sounds --small` | -16.7 dB | -14.5 dB | 0.6 dB | -25 dB |
+| `--voices-only` | -21.7 dB | | all | -45 dB |
+| `--voices-only --small` | -18.8 dB | | most | -31 dB |
+
+All settings make speech less than half a decibel quieter. With Arabic speech
+(18 mixes), the first four left -15.9, -14.8, -15.5 and -13.9 dB of music. Take
+the numbers as a guide, not as a benchmark.
 
 What to expect:
 
-* Music under speech mostly disappears. Traces can remain when it is loud, and
-  a voice can sound slightly thinner there.
-* Musical sound effects, such as ringtones or bells, may go too.
-* **Singing** is removed too, but less completely than instruments; see below.
+* **Some sounds are mistaken for music.** It happens while music plays and nobody
+  speaks, mostly to deep rumbling and thumping. In 2 of 24 tests such a sound
+  nearly disappeared. Without music, natural sounds stay almost as they are.
+* **`--more-sounds` avoids most of that, but lets more music through.** It uses
+  an older model that takes some music for background noise, mostly slow, steady
+  tones. On one of the five pieces of music tested it removed almost nothing.
+* Choirs and singers in the background count as voices and stay.
+* Traces of loud instruments can remain under a voice.
+* With `--voices-only`, animal sounds, applause and all other sounds go too.
 
-### Singing
+### Removing singing as well
 
-The network removes group singing well, but takes a voice without instruments
-for speech. A second step therefore follows the pitch: singing holds steady
-notes, speech glides. When most of the sound is steady notes, it is silenced.
-
-Measured on six freely licensed recordings, 30 seconds each for files and 12
-for live settings. "Barely reduced" is the share of time with less than 10 dB
-of reduction:
-
-| | Files: quieter by | barely reduced | Live: quieter by | barely reduced |
-|---|---|---|---|---|
-| Group | 23 dB | 4 % | 20 dB | 6 % |
-| Solo voice, simple tune | 16 dB | 7 % | 6 dB | 20 % |
-| Solo voice, ornamented | 8 dB | 17 % | 2 dB | 30 % |
-| Folk rock | 14 dB | 13 % | 8 dB | 42 % |
-| Blues | 5 dB | 37 % | 6 dB | 23 % |
-| Opera | 7 dB | 56 % | 7 dB | 38 % |
-
-* So parts of solo songs still come through, and in live mode at least the
-  first two seconds do, because the program must hear a tune to recognise it.
-* No plain speech was silenced by this step in about 5.5 minutes of speech in
-  English, French, Mandarin and Spanish (ten clips). One threshold was chosen
-  on the first 15 seconds of these clips; the rest confirmed it.
-* When somebody talks over equally loud solo singing, both are usually kept,
-  but some of the speech can be lost.
-* Melodic recitation can sound like singing to the program. Use
-  `--keep-singing`, or the checkbox on the web page, to keep it.
+`--remove-singing` does not use the voice models. The music model removes most
+singing that has instruments with it, and a pitch tracker silences voices that
+hold steady notes. Solo singing is only partly removed (2 to 16 dB quieter), and
+melodic recitation may be silenced by mistake.
 
 ## Speed
 
-Measured on one fast desktop processor (AMD Ryzen AI Max+ 395):
+Share of the available time that live mode needs on one fast desktop processor
+(AMD Ryzen AI Max+ 395); below about 70 % works well:
 
-| | |
-|---|---|
-| Files | about 10 times faster than real time |
-| Live, 1 s delay (default) | 1.6 processor cores |
-| Live, 2 s delay | 0.6 processor cores |
-| Memory | about 150 MB |
+| Threads | Default: full | small | `--more-sounds`: full | small | `--voices-only`: full | small |
+|---|---|---|---|---|---|---|
+| 1 | 334 % | 68 % | 434 % | 237 % | 268 % | 68 % |
+| 4 | 89 % | 18 % | 120 % | 65 % | 73 % | 19 % |
+| 8 | 53 % | 10 % | 75 % | 39 % | 47 % | 11 % |
 
-A slower computer automatically gets a lighter setting and, if needed, a longer
-delay instead of broken sound. Very small computers may be too slow for live
-use; files still work, they just take longer.
+Files take less than a third of their playing time with 8 threads. Live mode uses
+350 to 650 MB of memory.
+
+Live mode measures the computer when it starts and picks the best models that
+fit the delay; if none fit, it makes the delay longer. With the normal delay of
+one second, that is the small model even on the processor above; `--delay 2`
+leaves time for the full ones. If the computer gets busy
+later, it switches to lighter models for a while. A sudden slowdown can cause
+one short gap.
 
 `mute-music bench` shows the numbers for your computer. While nothing plays,
 the model rests.
@@ -154,22 +161,28 @@ been built or run on Windows, macOS or ARM.
 
 ## How it works
 
-The sound is cut into overlapping 4-second windows, turned into a spectrum, and
-given to a small neural network that estimates which part of every frequency is
-music. That part is subtracted and the pieces are joined with short crossfades.
-A pitch tracker then silences singing that the network left in.
+1. **Voices.** Two small neural networks, "Kim Vocal 2" and "UVR-MDX-NET 2" from
+   the Ultimate Vocal Remover community, each pick out the voices. At every
+   moment and frequency the quieter of the two answers counts, because they make
+   different mistakes. When time is short, only the second one is used.
+2. **Other sounds.** What is left without the voices goes to a network trained
+   for this program: "UVR-MDX-NET 2", taught to keep every sound but music. With
+   `--small` it does both steps by itself. `--voices-only` skips this step.
+   `--more-sounds` uses the music branch of
+   [TIGER-DnR](https://huggingface.co/JusperLee/TIGER-DnR) instead, which looks
+   for the music and takes it out.
+3. The two parts are added, and the pieces are joined with short crossfades.
 
-The network is the music branch of [TIGER-DnR](https://huggingface.co/JusperLee/TIGER-DnR).
-Its three branches share out the whole sound, so "everything except music"
-needs only one of them. It runs on an engine written for it
-(`src/kernels.rs`, `src/net.rs`) without other libraries; a test compares it
-with the original.
+The networks run on an engine written for them, without other libraries. Tests
+compare each one with the original.
 
 | Path | Content |
 |---|---|
-| `src/kernels.rs`, `net.rs`, `pool.rs`, `fft.rs` | the network and its arithmetic |
+| `src/voice.rs` | the voice networks and the one that keeps every sound but music |
+| `src/net.rs` | the music network, for `--more-sounds` and `--remove-singing` |
+| `src/kernels.rs`, `pool.rs`, `fft.rs` | arithmetic and threads |
 | `src/stream.rs` | windows, crossfades, stereo |
-| `src/singing.rs` | finding singing by its pitch |
+| `src/singing.rs` | finding singing by its pitch, for `--remove-singing` |
 | `src/live.rs`, `pace.rs` | the PipeWire device and delay control |
 | `src/media.rs`, `serve.rs`, `page.html` | files and the web page |
 | `tools/` | model conversion and scoring (Python, for developers) |
@@ -178,5 +191,7 @@ Tests: `cargo test --release`
 
 ## Licence
 
-The program is under the MIT licence. The model weights are under the Apache
-License 2.0; see [model/README.md](model/README.md) for credits and changes.
+The program is under the MIT licence. The models have their own terms; see
+[model/README.md](model/README.md). **Read it before you redistribute the
+program:** the licence of the two voice models, and so of the one made from
+them, is not stated clearly.

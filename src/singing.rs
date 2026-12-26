@@ -26,6 +26,10 @@ const WINDOW: usize = 300;
 const FORGET: usize = 200;
 /// Measurements of sound needed before calling it singing.
 const EVIDENCE: usize = 180;
+/// Only sound that the network left mostly as it was can be singing. What it
+/// turned down by more than this (dB) is a remainder of music: that holds
+/// steady notes too, but silencing it would take speech that follows along.
+const KEPT: f32 = 8.0;
 const TAPS: usize = 23;
 
 #[derive(Clone, Copy, Default)]
@@ -33,6 +37,8 @@ struct Point {
     /// Semitones on an arbitrary scale.
     pitch: f32,
     voiced: bool,
+    /// Left in by the network.
+    kept: bool,
     /// Loud enough to matter, voiced or not.
     heard: bool,
     steady: bool,
@@ -41,9 +47,11 @@ struct Point {
 pub struct Gate {
     fft: Fft,
     fir: [f32; TAPS],
-    recent: [f32; TAPS],
+    recent: [Frame; TAPS],
     odd: bool,
+    /// The network's output, and its input, at half the rate.
     low: Vec<f32>,
+    low_in: Vec<f32>,
     z: Vec<Cpx>,
     peak: f32,
     points: VecDeque<Point>,
@@ -70,9 +78,10 @@ impl Gate {
         Gate {
             fft: Fft::new(),
             fir,
-            recent: [0.0; TAPS],
+            recent: [[0.0; 2]; TAPS],
             odd: false,
             low: vec![],
+            low_in: vec![],
             z: vec![Cpx::default(); N],
             peak: -99.0,
             points: VecDeque::from(vec![Point::default(); WINDOW]),
@@ -85,16 +94,22 @@ impl Gate {
         }
     }
 
-    pub fn process(&mut self, x: &mut [Frame]) {
-        for s in x {
+    /// Processes the network's output `x`; `before` is the same sound as it was
+    /// before the network.
+    pub fn process(&mut self, x: &mut [Frame], before: &[Frame]) {
+        for (s, b) in x.iter_mut().zip(before) {
             self.recent.copy_within(1.., 0);
-            self.recent[TAPS - 1] = 0.5 * (s[0] + s[1]);
+            self.recent[TAPS - 1] = [0.5 * (s[0] + s[1]), 0.5 * (b[0] + b[1])];
             self.odd = !self.odd;
             if self.odd {
-                self.low.push(self.recent.iter().zip(&self.fir).map(|(a, b)| a * b).sum());
+                let half = |c: usize| self.recent.iter().zip(&self.fir).map(|(a, b)| a[c] * b).sum();
+                let (after, before) = (half(0), half(1));
+                self.low.push(after);
+                self.low_in.push(before);
                 if self.low.len() == SPAN + HI {
                     self.measure();
                     self.low.drain(..HOP / 2);
+                    self.low_in.drain(..HOP / 2);
                 }
             }
             self.wait.push_back(*s);
@@ -110,9 +125,11 @@ impl Gate {
         let (period, clarity, level) = self.pitch();
         self.peak = level.max(self.peak - 0.02);
         let voiced = clarity > 0.8 && level > self.peak - 35.0 && level > -60.0;
+        let before: f64 = self.low_in[..SPAN].iter().map(|v| (*v as f64).powi(2)).sum();
+        let kept = level > 10.0 * (before / SPAN as f64 + 1e-12).log10() as f32 - KEPT;
         self.points.pop_front();
         let heard = voiced || (level > self.peak - 20.0 && level > -60.0);
-        self.points.push_back(Point { pitch: 12.0 * (RATE / period).log2(), voiced, heard, steady: false });
+        self.points.push_back(Point { pitch: 12.0 * (RATE / period).log2(), voiced, kept, heard, steady: false });
         self.mark_note();
         self.count += 1;
         if self.count.is_multiple_of(5) {
@@ -174,7 +191,7 @@ impl Gate {
         let slide = (mean(&off[..NOTE / 2]) - mean(&off[NOTE / 2..])).abs();
         off.sort_by(|a, b| a.abs().total_cmp(&b.abs()));
         if slide < 0.48 && off[NOTE * 85 / 100].abs() < 0.8 {
-            self.points.range_mut(from..).for_each(|p| p.steady = p.voiced);
+            self.points.range_mut(from..).for_each(|p| p.steady = p.voiced && p.kept);
         }
     }
 
@@ -219,12 +236,18 @@ mod tests {
     }
 
     /// Loudness of the end of the result compared with the input.
-    fn left(mut x: Vec<Frame>, ahead: usize) -> f32 {
+    fn left(x: Vec<Frame>, ahead: usize) -> f32 {
+        left_of(x.clone(), x, ahead)
+    }
+
+    /// The same when the network was given `before` and returned `x`.
+    fn left_of(mut x: Vec<Frame>, before: Vec<Frame>, ahead: usize) -> f32 {
+        let input = before;
         let n = 44100;
         let energy = |x: &[Frame]| x.iter().map(|s| s[0] * s[0]).sum::<f32>();
         let before = energy(&x[x.len() - n..]);
         let mut g = Gate::new(ahead, 0.0);
-        x.chunks_mut(7001).for_each(|c| g.process(c));
+        x.chunks_mut(7001).zip(input.chunks(7001)).for_each(|(c, b)| g.process(c, b));
         energy(&x[x.len() - n..]) / before
     }
 
@@ -234,6 +257,14 @@ mod tests {
         let tune = |t: f32| notes[(t * 2.0) as usize % 6];
         assert!(left(voice(8.0, tune), 0) < 0.01);
         assert!(left(voice(8.0, |t| tune(t) * (1.0 + 0.02 * (t * 35.0).sin())), 80_000) < 0.01);
+    }
+
+    #[test]
+    fn remainders_of_music_are_not_singing() {
+        let notes = [220.0, 247.0, 277.0, 220.0, 330.0, 294.0];
+        let music = voice(8.0, |t| notes[(t * 2.0) as usize % 6]);
+        let remainder = music.iter().map(|s| s.map(|v| v * 0.2)).collect();
+        assert!(left_of(remainder, music, 0) > 0.9);
     }
 
     #[test]
@@ -247,7 +278,7 @@ mod tests {
     fn delays_by_exactly_what_it_looks_ahead() {
         let mut x: Vec<Frame> = (0..5000).map(|i| [i as f32 * 1e-6; 2]).collect();
         let before = x.clone();
-        Gate::new(1000, 0.0).process(&mut x);
+        Gate::new(1000, 0.0).process(&mut x, &before);
         assert!(x[..1000].iter().all(|s| s[0] == 0.0));
         assert_eq!(x[1000..], before[..4000]);
     }

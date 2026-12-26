@@ -9,9 +9,9 @@ mod pace;
 mod serve;
 
 use mute_music::{
-    net::Net,
     pool::Pool,
-    stream::{Config, Frame, Remover, RATE},
+    stream::{Config, Frame, Nets, Remover, RATE},
+    voice::Size,
 };
 use opts::Opts;
 use std::io::{self, IsTerminal, Read, Write};
@@ -54,17 +54,17 @@ fn main() {
 /// The loaded network and thread pool, shared by everything in the process.
 #[derive(Clone)]
 pub struct Engine {
-    net: Arc<Net>,
+    nets: Arc<Nets>,
     pool: Arc<Pool>,
 }
 
 impl Engine {
     pub fn new(threads: usize) -> Engine {
-        Engine { net: Arc::new(Net::new()), pool: Arc::new(Pool::new(threads)) }
+        Engine { nets: Arc::new(Nets::default()), pool: Arc::new(Pool::new(threads)) }
     }
 
     pub fn remover(&self, cfg: Config) -> Remover {
-        Remover::new(self.net.clone(), self.pool.clone(), cfg)
+        Remover::new(self.nets.clone(), self.pool.clone(), cfg)
     }
 }
 
@@ -131,7 +131,8 @@ fn bench(o: &Opts) -> Res<()> {
     let mut threads = vec![1, 2, 4, 8, o.threads];
     threads.sort();
     threads.dedup();
-    println!("threads   live: share of real time   files: speed");
+    println!("Share of real time in live mode (below 70 % is good), and speed for files.");
+    println!("threads   all sounds: full   small   more sounds: full   small   voices only: full   small   files");
     for n in threads.into_iter().filter(|&n| n <= std::thread::available_parallelism().map_or(1, |n| n.get())) {
         let e = Engine::new(n);
         let time = |cfg: Config, step: usize| {
@@ -141,13 +142,14 @@ fn bench(o: &Opts) -> Res<()> {
             r.step(&x, &mut out);
             let t = Instant::now();
             r.step(&x, &mut out);
-            r.step(&x, &mut out);
-            t.elapsed().as_secs_f32() / 2.0
+            t.elapsed().as_secs_f32()
         };
-        let live = time(Config::live(), RATE / 2) / 0.5 * 100.0;
+        let live = |c: Config| [Size::Full, Size::Small].map(|size| time(Config { size, ..c }, RATE / 2) * 200.0);
+        let [a, b] = live(Config::live());
+        let [e1, e2] = live(Config { more_sounds: true, ..Config::live() });
+        let [c, d] = live(Config { voices_only: true, ..Config::live() });
         let file = 2.0 / time(Config::files(), RATE * 2);
-        let ok = if live < 70.0 { "" } else { "  (needs a longer --delay)" };
-        println!("{n:7}   {live:21.0} %   {file:11.1}x{ok}");
+        println!("{n:7}   {a:14.0} %   {b:3.0} %   {e1:15.0} %   {e2:3.0} %   {c:15.0} %   {d:3.0} %   {file:4.1}x");
     }
     Ok(())
 }

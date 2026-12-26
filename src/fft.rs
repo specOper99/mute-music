@@ -1,4 +1,5 @@
-//! 2048-point complex FFT, enough to transform a stereo frame in one go.
+//! Complex FFT for powers of two, by default 2048 points: enough to transform
+//! a stereo frame in one go.
 
 use std::f32::consts::PI;
 
@@ -31,18 +32,24 @@ impl Default for Fft {
 
 impl Fft {
     pub fn new() -> Fft {
-        // Twiddles of all stages back to back: 1, 2, 4, ... N/2 entries.
-        let mut twiddle = Vec::with_capacity(N);
+        Fft::sized(N)
+    }
+
+    /// `n` must be a power of two, at most 32768.
+    pub fn sized(n: usize) -> Fft {
+        assert!(n.is_power_of_two() && (2..=1 << 15).contains(&n));
+        // Twiddles of all stages back to back: 1, 2, 4, ... n/2 entries.
+        let mut twiddle = Vec::with_capacity(n);
         let mut half = 1;
-        while half < N {
+        while half < n {
             for i in 0..half {
                 let a = -PI as f64 * i as f64 / half as f64;
                 twiddle.push(Cpx { re: a.cos() as f32, im: a.sin() as f32 });
             }
             half *= 2;
         }
-        let bits = N.trailing_zeros();
-        let swap = (0..N as u16)
+        let bits = n.trailing_zeros();
+        let swap = (0..n as u16)
             .map(|i| (i, i.reverse_bits() >> (16 - bits)))
             .filter(|(a, b)| a < b)
             .collect();
@@ -50,12 +57,13 @@ impl Fft {
     }
 
     pub fn forward(&self, x: &mut [Cpx]) {
-        assert_eq!(x.len(), N);
+        let n = self.twiddle.len() + 1;
+        assert_eq!(x.len(), n);
         for &(a, b) in &self.swap {
             x.swap(a as usize, b as usize);
         }
         let mut half = 1;
-        while half < N {
+        while half < n {
             let tw = &self.twiddle[half - 1..2 * half - 1];
             for block in x.chunks_exact_mut(2 * half) {
                 let (a, b) = block.split_at_mut(half);
@@ -69,12 +77,12 @@ impl Fft {
         }
     }
 
-    /// Inverse transform, scaled by 1/N.
+    /// Inverse transform, scaled by one over its length.
     pub fn inverse(&self, x: &mut [Cpx]) {
         // Swapping re and im before and after turns forward into inverse.
         x.iter_mut().for_each(|v| *v = Cpx { re: v.im, im: v.re });
         self.forward(x);
-        let k = 1.0 / N as f32;
+        let k = 1.0 / x.len() as f32;
         x.iter_mut().for_each(|v| *v = Cpx { re: v.im * k, im: v.re * k });
     }
 }

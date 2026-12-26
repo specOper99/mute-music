@@ -6,9 +6,10 @@
 //! behind. The visible device is a PipeWire filter whose only job is to tell
 //! players how long the processing takes, so they delay the picture to match.
 
-use crate::pace::{plan, tune};
+use crate::pace::tune;
 use crate::{opts::Opts, to_bytes, to_frames, Engine, Res};
-use mute_music::stream::{Frame, RATE};
+use mute_music::stream::{Config, Frame, RATE};
+use mute_music::voice::Size;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
@@ -150,9 +151,13 @@ pub fn run(o: &Opts) -> Res<()> {
         return Err("live mode is already running (its device is the default output)".into());
     }
     let engine = Engine::new(o.threads);
-    let (cfg, cost) = tune(&engine, o.cfg, o.fixed);
+    let mut cfg = o.cfg;
+    if !o.fixed && o.delay >= 1.75 && cfg.remove_singing {
+        // There is time to hear more of what follows, which improves quality.
+        cfg.lookahead = Config::files().lookahead;
+    }
+    let (cfg, p, cost) = tune(&engine, cfg, o.delay, o.fixed);
     let mut r = engine.remover(cfg);
-    let p = plan(&cfg, o.delay, cost);
     let secs = |n: usize| n as f32 / RATE as f32;
     if cost > 1.8 {
         eprintln!("Warning: this computer is probably too slow for live use ({cost:.1} s per step).");
@@ -256,7 +261,8 @@ pub fn run(o: &Opts) -> Res<()> {
 
     let mut ledger = Ledger::default();
     let mut late = 0u32;
-    let mut last_note = Instant::now();
+    let mut load = Load::new(cfg);
+    let mut next_note = Instant::now() + Duration::from_secs(5);
     loop {
         let mut q = shared.0.lock().unwrap();
         while q.frames.len() < p.step && !q.ended && !STOP.load(Relaxed) {
@@ -273,7 +279,9 @@ pub fn run(o: &Opts) -> Res<()> {
         let input: Vec<Frame> = q.frames.drain(..n).collect();
         drop(q);
         let mut out = Vec::with_capacity(n);
+        let took = Instant::now();
         r.step(&input, &mut out);
+        load.after_step(&mut r.cfg, took.elapsed().as_secs_f32() / secs(n));
         let now = shared.0.lock().unwrap().total;
         if ledger.sent == 0 {
             // Some of the buffer time has already passed; wait out the rest.
@@ -288,9 +296,9 @@ pub fn run(o: &Opts) -> Res<()> {
         if writer.is_finished() || tx.send(out).is_err() {
             return Err("the connection to the speakers was closed".into());
         }
-        if late > 0 && last_note.elapsed() > Duration::from_secs(30) {
+        if late > 0 && Instant::now() > next_note {
             eprintln!("The computer was too busy {late} time(s); try a longer --delay.");
-            (late, last_note) = (0, Instant::now());
+            (late, next_note) = (0, Instant::now() + Duration::from_secs(30));
         }
     }
     println!("\nStopped.");
@@ -316,9 +324,68 @@ impl Ledger {
     }
 }
 
+/// Switches to lighter settings while the computer is too busy, for example
+/// because another program slows the processor down, and back afterwards.
+struct Load {
+    wanted: Config,
+    slow: u32,
+    since: Instant,
+    retry: Duration,
+}
+
+impl Load {
+    fn new(wanted: Config) -> Load {
+        Load { wanted, slow: 0, since: Instant::now(), retry: Duration::from_secs(60) }
+    }
+
+    /// `share` is the time the step took, divided by the time it covers.
+    fn after_step(&mut self, cfg: &mut Config, share: f32) {
+        self.slow = if share > 0.85 { self.slow + 1 } else { 0 };
+        let light = cfg.size != self.wanted.size || cfg.more_sounds != self.wanted.more_sounds;
+        if self.slow >= 2 {
+            self.slow = 0;
+            if cfg.size == Size::Full {
+                cfg.size = Size::Small;
+            } else if cfg.finds_music() && !cfg.remove_singing {
+                cfg.more_sounds = false;
+            } else {
+                return;
+            }
+            if !light {
+                eprintln!("The computer is busy: using a lighter setting for a while.");
+            }
+            self.since = Instant::now();
+        } else if light && share < 0.5 && self.since.elapsed() > self.retry {
+            (cfg.size, cfg.more_sounds) = (self.wanted.size, self.wanted.more_sounds);
+            // If it is still too much, wait longer the next time.
+            self.retry = (self.retry * 2).min(Duration::from_secs(600));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn busy_computer_gets_lighter_settings_and_recovers() {
+        let mut cfg = Config { more_sounds: true, ..Config::live() };
+        let mut l = Load::new(cfg);
+        l.after_step(&mut cfg, 0.9);
+        l.after_step(&mut cfg, 0.4);
+        l.after_step(&mut cfg, 0.9);
+        assert_eq!((cfg.size, cfg.more_sounds), (Size::Full, true), "one slow step is no reason");
+        l.after_step(&mut cfg, 0.9);
+        assert_eq!((cfg.size, cfg.more_sounds), (Size::Small, true));
+        l.after_step(&mut cfg, 1.1);
+        l.after_step(&mut cfg, 1.1);
+        assert_eq!((cfg.size, cfg.more_sounds), (Size::Small, false));
+        l.after_step(&mut cfg, 0.2);
+        assert!(!cfg.more_sounds, "not back before the wait is over");
+        l.retry = Duration::ZERO;
+        l.after_step(&mut cfg, 0.2);
+        assert_eq!((cfg.size, cfg.more_sounds), (Size::Full, true));
+    }
 
     #[test]
     fn ledger_drops_only_what_is_late() {

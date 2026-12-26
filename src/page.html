@@ -18,14 +18,14 @@ button.go,.btn.go{background:var(--go);border-color:var(--go);color:var(--on)}bu
 ul{list-style:none;padding:0;margin:0}li{border-top:1px solid var(--line);padding:1rem 0 .25rem;margin-top:1rem}
 .row{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}.name{flex:1 1 9rem;overflow-wrap:anywhere;font-weight:600}
 progress{width:100%;height:.5rem;accent-color:var(--go);margin:.6rem 0}video,audio,canvas{width:100%;border-radius:10px;margin-top:.75rem}canvas{background:#000}
-.err{color:var(--bad)}label.range{display:flex;gap:.75rem;align-items:center;margin-top:1.25rem}label.check{display:flex;gap:.6rem;align-items:center;margin-top:.6rem}input[type=checkbox]{width:1.15rem;height:1.15rem;flex:none;accent-color:var(--go)}input[type=range]{flex:1;accent-color:var(--go)}output{min-width:3.2em;text-align:right;font-variant-numeric:tabular-nums}
+.err{color:var(--bad)}label.range{display:flex;gap:.75rem;align-items:center;margin-top:1.25rem}label.check{display:flex;gap:.6rem;align-items:center;margin-top:.6rem}input[type=checkbox]{width:1.15rem;height:1.15rem;flex:none;accent-color:var(--go)}input[type=range]{flex:1;accent-color:var(--go)}select{flex:1;min-width:0;font:inherit;padding:.4rem}output{min-width:3.2em;text-align:right;font-variant-numeric:tabular-nums}
 video.tap{position:fixed;right:0;bottom:0;width:2px;height:2px;margin:0;border-radius:0;pointer-events:none}.what:empty,[hidden]{display:none!important}
 </style>
 <main>
 <h1>Mute Music</h1>
-<p>Removes music. Keeps speech and other sounds. Everything is processed on the computer running this page.</p>
+<p>Removes music. Keeps voices and other sounds. Everything is processed on the computer running this page.</p>
 <label class="range">Music left in<input id="keep" type="range" min="0" max="100" value="0"><output id="keepOut">0 %</output></label>
-<label class="check"><input id="sing" type="checkbox"> Keep singing that has no instruments (also use this for melodic recitation)</label>
+<label class="range">What to keep<select id="sounds"><option value="all">Voices and other sounds</option><option value="more">Voices and more of the other sounds (lets more music through)</option><option value="voices">Voices only (lets the least music through)</option><option value="nosinging">Speech and other sounds, no singing</option></select></label>
 
 <section aria-labelledby="h-files">
 <h2 id="h-files">Clean a file</h2>
@@ -45,7 +45,7 @@ video.tap{position:fixed;right:0;bottom:0;width:2px;height:2px;margin:0;border-r
 "use strict";
 const $ = id => document.getElementById(id), H = {"X-Mute-Music": "1"};
 $("keep").oninput = e => $("keepOut").textContent = e.target.value + " %";
-const wish = () => "keep=" + $("keep").value + ($("sing").checked ? "&singing=1" : "");
+const wish = () => "keep=" + $("keep").value + "&sounds=" + $("sounds").value;
 async function call(method, path, body) {
   const r = await fetch(path, {method, headers: H, body});
   if (!r.ok) throw Error((await r.json().catch(() => ({}))).error || "The server did not answer properly.");
