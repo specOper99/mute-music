@@ -3,7 +3,7 @@
 use crate::Engine;
 use mute_music::stream::{Config, Frame, Remover, RATE};
 use mute_music::voice::Size;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Allowance for pipes and the sound system's own buffers.
 const IO_MARGIN: f32 = 0.06;
@@ -28,15 +28,60 @@ pub fn plan(cfg: &Config, want: f32, cost: f32) -> Plan {
     let fixed = cfg.delay() as f32 / RATE as f32 + IO_MARGIN + cost * RESERVE;
     // A step may use at most 70 % of the time it covers.
     let step = (want - fixed).max(cost / 0.7).clamp(0.1, cfg.max_step() as f32 / RATE as f32);
-    let n = |s: f32| (s * RATE as f32) as usize;
-    let buffer = n(step + cost * RESERVE + IO_MARGIN);
-    Plan { step: n(step), buffer, delay: buffer + cfg.delay() }
+    plan_step(cfg, (step * RATE as f32) as usize, cost)
+}
+
+fn plan_step(cfg: &Config, step: usize, cost: f32) -> Plan {
+    let buffer = step + ((cost * RESERVE + IO_MARGIN) * RATE as f32) as usize;
+    Plan { step, buffer, delay: buffer + cfg.delay() }
+}
+
+/// The same for networks that work in blocks, where one block costs `cost`.
+/// Best are steps for which the networks hear enough of what came before, if that
+/// needs less than half of the time; among those that keep the delay, the one with the least work per second of sound.
+/// If none keeps it, the one with the shortest delay counts.
+fn plan_blocks(cfg: &Config, want: f32, cost: f32) -> (Plan, f32) {
+    let mut closest: Option<(Plan, f32)> = None;
+    for rich in [true, false] {
+        let mut best: Option<(Plan, f32)> = None;
+        for (blocks, most) in cfg.full_steps(rich) {
+            let cost = cost * blocks as f32;
+            let mut p = plan(cfg, want, cost);
+            if p.step > most {
+                if cost / 0.7 * RATE as f32 > most as f32 {
+                    continue;
+                }
+                p = plan_step(cfg, most, cost);
+            }
+            let share = |(p, cost): &(Plan, f32)| cost / p.step as f32 * RATE as f32;
+            // Hearing more of the past is not worth a busy computer.
+            if fits(&p, want) && !(rich && share(&(p, cost)) > 0.5) && best.as_ref().is_none_or(|b| share(&(p, cost)) < share(b)) {
+                best = Some((p, cost));
+            }
+            if closest.as_ref().is_none_or(|(c, _)| p.delay < c.delay) {
+                closest = Some((p, cost));
+            }
+        }
+        if let Some(best) = best {
+            return best;
+        }
+    }
+    closest.unwrap_or_else(|| {
+        // Too slow for live use whatever the step.
+        let (blocks, step) = cfg.full_steps(false).pop().unwrap_or((1, cfg.max_step()));
+        let cost = cost * blocks as f32;
+        (plan_step(cfg, step, cost), cost)
+    })
+}
+
+fn fits(p: &Plan, want: f32) -> bool {
+    p.delay as f32 <= want * 1.05 * RATE as f32
 }
 
 /// Picks the best live settings that this computer can run within a total delay
-/// of `want` seconds: the full voice network or the small one, the music network
-/// with 4 s of the past or 3 s, and as the last resort the lightest way to keep
-/// all sounds. Also returns the time one step takes, in seconds.
+/// of `want` seconds: the full voice network or the small one, half a second of
+/// the future or a tenth, the music network with 4 s of the past or 3 s, and as
+/// the last resort the lightest way to keep all sounds. Also returns the time one step takes, in seconds.
 pub fn tune(engine: &Engine, cfg: Config, want: f32, fixed: bool) -> (Config, Plan, f32) {
     let mut sizes = vec![cfg.size];
     if cfg.size == Size::Full && !cfg.remove_singing {
@@ -47,13 +92,18 @@ pub fn tune(engine: &Engine, cfg: Config, want: f32, fixed: bool) -> (Config, Pl
         windows.push(Config::live_light().window);
     }
     let mut all: Vec<Config> = sizes.iter().flat_map(|&size| windows.iter().map(move |&window| Config { size, window, ..cfg })).collect();
+    if !fixed && !cfg.finds_music() && want >= 1.2 {
+        // Hearing more of the future leaves about half a decibel less music.
+        let lookahead = cfg.lookahead.max(Config::files().lookahead);
+        all = all.into_iter().flat_map(|c| [Config { lookahead, ..c }, c]).collect();
+    }
     if cfg.finds_music() && !cfg.remove_singing {
         all.push(Config { size: Size::Small, more_sounds: false, ..cfg });
     }
     let mut best = None;
     for cfg in all {
         let (p, cost) = fit(engine, &cfg, want);
-        if p.delay as f32 <= want * 1.05 * RATE as f32 {
+        if fits(&p, want) {
             return (cfg, p, cost);
         }
         if best.as_ref().is_none_or(|(_, b, _): &(Config, Plan, f32)| p.delay < b.delay) {
@@ -61,12 +111,30 @@ pub fn tune(engine: &Engine, cfg: Config, want: f32, fixed: bool) -> (Config, Pl
         }
     }
     // Nothing fits: take the closest, measured properly.
-    let (cfg, ..) = best.unwrap();
+    let (cfg, p, cost) = best.unwrap();
+    if !cfg.finds_music() {
+        return (cfg, p, cost);
+    }
     let cost = measure(&mut engine.remover(cfg), cfg.max_step().min(RATE), 3);
     (cfg, plan(&cfg, want, cost), cost)
 }
 
 fn fit(engine: &Engine, cfg: &Config, want: f32) -> (Plan, f32) {
+    if let Some(&(blocks, first)) = cfg.full_steps(false).first() {
+        let mut r = engine.remover(*cfg);
+        let mut block = measure(&mut r, first, 4) / blocks as f32;
+        let (mut p, mut cost) = plan_blocks(cfg, want, block);
+        // More blocks may take longer than the first one promised.
+        for _ in 0..3 {
+            let real = measure(&mut r, p.step, 3);
+            if real <= cost * 1.05 {
+                break;
+            }
+            block *= real / cost;
+            (p, cost) = plan_blocks(cfg, want, block);
+        }
+        return (p, cost);
+    }
     // One quick try is enough to rule out settings that are far too slow.
     let quick = measure(&mut engine.remover(*cfg), RATE / 2, 1);
     let mut p = plan(cfg, want, quick);
@@ -107,9 +175,68 @@ fn measure(r: &mut Remover, n: usize, tries: usize) -> f32 {
     (0..tries).map(time).fold(0.0, f32::max)
 }
 
+/// Switches to lighter settings while the computer is too busy, for example
+/// because another program slows the processor down, and back afterwards.
+pub struct Load {
+    wanted: Config,
+    slow: u32,
+    since: Instant,
+    retry: Duration,
+}
+
+impl Load {
+    pub fn new(wanted: Config) -> Load {
+        Load { wanted, slow: 0, since: Instant::now(), retry: Duration::from_secs(60) }
+    }
+
+    /// `share` is the time the step took, divided by the time it covers.
+    pub fn after_step(&mut self, cfg: &mut Config, share: f32) {
+        self.slow = if share > 0.85 { self.slow + 1 } else { 0 };
+        let light = cfg.size != self.wanted.size || cfg.more_sounds != self.wanted.more_sounds;
+        if self.slow >= 2 {
+            self.slow = 0;
+            if cfg.size == Size::Full {
+                cfg.size = Size::Small;
+            } else if cfg.finds_music() && !cfg.remove_singing {
+                cfg.more_sounds = false;
+            } else {
+                return;
+            }
+            if !light {
+                eprintln!("The computer is busy: using a lighter setting for a while.");
+            }
+            self.since = Instant::now();
+        } else if light && share < 0.5 && self.since.elapsed() > self.retry {
+            (cfg.size, cfg.more_sounds) = (self.wanted.size, self.wanted.more_sounds);
+            // If it is still too much, wait longer the next time.
+            self.retry = (self.retry * 2).min(Duration::from_secs(600));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn busy_computer_gets_lighter_settings_and_recovers() {
+        let mut cfg = Config { more_sounds: true, ..Config::live() };
+        let mut l = Load::new(cfg);
+        l.after_step(&mut cfg, 0.9);
+        l.after_step(&mut cfg, 0.4);
+        l.after_step(&mut cfg, 0.9);
+        assert_eq!((cfg.size, cfg.more_sounds), (Size::Full, true), "one slow step is no reason");
+        l.after_step(&mut cfg, 0.9);
+        assert_eq!((cfg.size, cfg.more_sounds), (Size::Small, true));
+        l.after_step(&mut cfg, 1.1);
+        l.after_step(&mut cfg, 1.1);
+        assert_eq!((cfg.size, cfg.more_sounds), (Size::Small, false));
+        l.after_step(&mut cfg, 0.2);
+        assert!(!cfg.more_sounds, "not back before the wait is over");
+        l.retry = Duration::ZERO;
+        l.after_step(&mut cfg, 0.2);
+        assert_eq!((cfg.size, cfg.more_sounds), (Size::Full, true));
+    }
 
     #[test]
     fn plan_respects_the_wanted_delay_when_it_can() {
@@ -120,5 +247,22 @@ mod tests {
         // A slow computer gets a longer delay instead of dropouts.
         let p = plan(&c, 0.3, 0.7);
         assert!(p.step as f32 / RATE as f32 > 0.99 && p.delay > 2 * RATE, "{p:?}");
+    }
+
+    #[test]
+    fn blocks_are_filled_when_the_delay_allows_it() {
+        let c = Config::default();
+        let steps = c.full_steps(false);
+        let step = |want, cost| plan_blocks(&c, want, cost).0.step;
+        // Fast: two blocks, as long as the delay allows, to hear more of the past.
+        assert!((steps[0].1 + 1..c.full_steps(true)[1].1).contains(&step(1.0, 0.08)));
+        assert_eq!(step(1.4, 0.08), c.full_steps(true)[1].1);
+        // Not so fast: one block, filled completely.
+        assert_eq!(step(1.0, 0.12), steps[0].1);
+        // Too slow for one block at a time, so the delay grows.
+        let (p, cost) = plan_blocks(&c, 1.0, 0.3);
+        assert!(p.step > steps[0].1 && p.delay > RATE && cost / (p.step as f32 / RATE as f32) <= 0.701, "{p:?} {cost}");
+        // Too slow altogether.
+        assert_eq!(step(1.0, 9.0), steps[4].1);
     }
 }

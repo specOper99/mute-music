@@ -23,7 +23,7 @@ Options:
   --more-sounds          keep more of the deep and quiet sounds that can go with
                          the music while nobody speaks, but let more music
                          through and need more work
-  --small                use only small networks: a fifth of the work, a little
+  --small                use only small networks: a sixth of the work, a little
                          more music left. Live mode picks this by itself if the
                          full setting takes too long for the delay
   --remove-singing       treat singing as music: songs go mostly quiet
@@ -146,8 +146,8 @@ impl Opts {
             o.step = RATE * 2;
         }
         o.cfg.ahead = ahead.unwrap_or(base.ahead);
-        if o.cfg.window < o.cfg.lookahead + 17408 {
-            return Err("--window must be at least 0.4 s longer than --lookahead".into());
+        if o.cfg.max_step() < RATE / 10 {
+            return Err("--window must be at least 1.2 s longer than --lookahead".into());
         }
         Ok(o)
     }

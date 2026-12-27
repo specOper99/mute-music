@@ -4,17 +4,17 @@
 //! Ultimate Vocal Remover: layers of small filters over a picture of the sound
 //! (time by frequency), first shrinking the picture, then growing it back.
 
-use crate::fft::{Cpx, Fft};
-use crate::kernels::{matmul, pack};
-use crate::net::Weights;
+use crate::fft::{Cpx, LongFft};
+use crate::kernels::{matmul, mix, pack, pack_mix, square_stride, square_weights, squares_in, squares_out, NR};
 use crate::pool::{Pool, Shards};
 use crate::stream::Frame;
+use crate::weights::Weights;
 use std::cell::RefCell;
 
 /// The networks to choose from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Size {
-    /// A third of the work, a little more music left.
+    /// A quarter of the work, a little more music left.
     Small,
     Full,
 }
@@ -22,6 +22,8 @@ pub enum Size {
 /// Left and right, real and imaginary.
 const PARTS: usize = 4;
 const LEVELS: usize = 5;
+/// The first so many sizes of the picture are filtered in squares.
+const SQUARES: usize = 4;
 /// A frame of the spectrum is transformed as a few pieces of this length.
 const SHORT: usize = 512;
 pub const HOP: usize = 1024;
@@ -30,6 +32,7 @@ pub const GRAIN: usize = 1 << LEVELS;
 
 thread_local! {
     static SCRATCH: RefCell<[Vec<f32>; 2]> = const { RefCell::new([vec![], vec![]]) };
+    static WAVE: RefCell<[Vec<Cpx>; 2]> = const { RefCell::new([vec![], vec![]]) };
 }
 
 fn sized(v: &mut Vec<f32>, n: usize) -> &mut [f32] {
@@ -88,6 +91,67 @@ impl Filter {
     }
 }
 
+/// A 3 x 3 filter from `c` channels to as many, done in squares of 4 x 4 outputs.
+struct Squares {
+    c: usize,
+    /// One matrix for each of the 36 parts.
+    w: Vec<f32>,
+    bias: Vec<f32>,
+}
+
+impl Squares {
+    fn load(w: &mut Weights, layer: usize) -> Squares {
+        let (shape, v) = w.take(&format!("{layer}.w"));
+        let c = shape[0];
+        assert_eq!(shape, [c, c, 3, 3]);
+        assert!(c.is_multiple_of(NR));
+        let mut all = vec![0.0; 36 * c * c];
+        for (i, filter) in v.chunks_exact(9).enumerate() {
+            let (col, r) = (i / c, i % c);
+            let at = (col / NR * c + r) * NR + col % NR;
+            let parts = square_weights(std::array::from_fn(|t| std::array::from_fn(|f| filter[t * 3 + f])));
+            for (k, v) in parts.as_flattened().iter().enumerate() {
+                all[k * c * c + at] = *v;
+            }
+        }
+        Squares { c, w: all, bias: w.take(&format!("{layer}.b")).1 }
+    }
+
+    /// `y = relu(filter(x))` for `frames x bins x c`; `bins` is a multiple of 4.
+    fn run(&self, pool: &Pool, frames: usize, x: &[f32], y: &mut [f32]) {
+        let c = self.c;
+        let row = x.len() / frames;
+        let all = row / c / 4;
+        // As many squares at a time as fit in the cache of one core.
+        let most = (2400 / c / 12).max(1) * 12;
+        let parts = all.div_ceil(most);
+        let y = Shards::new(y);
+        pool.run(frames.div_ceil(4) * parts, &|task| {
+            let (t, first) = (task / parts * 4, task % parts * most);
+            let tiles = most.min(all - first);
+            let gap = square_stride(tiles, c);
+            SCRATCH.with_borrow_mut(|[a, b]| {
+                let (work, a) = sized(a, (4 * tiles + 2) * 6 * c + 36 * gap).split_at_mut((4 * tiles + 2) * 6 * c);
+                let b = sized(b, 36 * gap);
+                let near = std::array::from_fn(|d| match (t + d).checked_sub(1).filter(|&n| n < frames) {
+                    Some(n) => &x[n * row..][..row],
+                    None => &[],
+                });
+                squares_in(&near, first, tiles, c, work, a);
+                for i in 0..36 {
+                    matmul(&a[i * gap..], c, tiles, c, &self.w[i * c * c..][..c * c], c, &mut b[i * gap..], c);
+                }
+                // SAFETY: every task writes its own frames and bins.
+                let mut out: [&mut [f32]; 4] = std::array::from_fn(|d| match t + d {
+                    n if n < frames => unsafe { y.piece(n * row + first * 4 * c, tiles * 4 * c) },
+                    _ => &mut [],
+                });
+                squares_out(b, tiles, c, &self.bias, &mut out[..4.min(frames - t)]);
+            })
+        });
+    }
+}
+
 /// Mixes all frequencies of each channel, then scales the channel.
 struct Mix {
     m: usize,
@@ -100,80 +164,104 @@ struct Mix {
 impl Mix {
     fn load(w: &mut Weights, layer: usize) -> Mix {
         let (shape, v) = w.take(&format!("{layer}.w"));
-        let (m, n, mut p) = (shape[0], shape[1], vec![]);
-        pack(m, n, &mut p, |r, c| v[r * n + c]);
+        let (m, n) = (shape[0], shape[1]);
+        let p = pack_mix(m, n, |r, c| v[r * n + c]);
         Mix { m, n, w: p, k: w.take(&format!("{layer}.k")).1, b: w.take(&format!("{layer}.b")).1 }
     }
 
-    fn run(&self, x: &[f32], out: &mut [f32]) {
-        matmul(x, self.m, self.k.len(), self.m, &self.w, self.n, out, self.n);
-        for ((row, k), b) in out.chunks_exact_mut(self.n).zip(&self.k).zip(&self.b) {
-            row.iter_mut().for_each(|v| *v = (*v * k + b).max(0.0));
+    fn run(&self, x: &[f32], plus: &[f32], out: &mut [f32]) {
+        mix(x, self.k.len(), self.m, &self.w, self.n, &self.k, &self.b, plus, out);
+    }
+}
+
+/// A 3 x 3 filter. Squares are up to four times faster, but need four times the
+/// memory, so the smallest pictures, with their many channels, do without.
+enum Conv {
+    Squares(Squares),
+    Plain(Filter),
+}
+
+impl Conv {
+    fn load(w: &mut Weights, layer: usize, level: usize) -> Conv {
+        if level < SQUARES {
+            Conv::Squares(Squares::load(w, layer))
+        } else {
+            Conv::Plain(Filter::conv(w, layer, 3))
         }
+    }
+
+    fn channels(&self) -> usize {
+        match self {
+            Conv::Squares(s) => s.c,
+            Conv::Plain(f) => f.n,
+        }
+    }
+
+    /// `y = relu(filter(x))` for `frames x bins x channels`.
+    fn run(&self, pool: &Pool, frames: usize, x: &[f32], y: &mut [f32]) {
+        let f = match self {
+            Conv::Squares(s) => return s.run(pool, frames, x, y),
+            Conv::Plain(f) => f,
+        };
+        const PART: usize = 48;
+        let (c, row) = (f.n, x.len() / frames);
+        let bins = row / c;
+        let parts = bins.div_ceil(PART);
+        let y = Shards::new(y);
+        pool.run(frames * parts, &|task| {
+            let (t, first) = (task / parts, task % parts * PART);
+            let n = PART.min(bins - first);
+            SCRATCH.with_borrow_mut(|[s, _]| {
+                // Three frames side by side, so that every 3 x 3 square is one
+                // piece of memory. There is nothing beyond the edges.
+                let s = sized(s, (n + 2) * 3 * c);
+                for (i, o) in s.chunks_exact_mut(c).enumerate() {
+                    let (bin, frame) = ((first + i / 3).wrapping_sub(1), (t + i % 3).wrapping_sub(1));
+                    if bin < bins && frame < frames {
+                        o.copy_from_slice(&x[frame * row + bin * c..][..c]);
+                    } else {
+                        o.fill(0.0);
+                    }
+                }
+                // SAFETY: every task writes its own frame and bins.
+                f.run(s, 3 * c, n, true, unsafe { y.piece(t * row + first * c, n * c) });
+            })
+        });
     }
 }
 
 /// Three 3 x 3 filters and a mix over all frequencies, which is added.
 struct Block {
-    conv: [Filter; 3],
+    conv: [Conv; 3],
     mix: [Mix; 2],
 }
 
 impl Block {
-    fn load(w: &mut Weights, at: &mut usize) -> Block {
+    fn load(w: &mut Weights, at: &mut usize, level: usize) -> Block {
         let i = *at;
         *at += 5;
         Block {
-            conv: std::array::from_fn(|k| Filter::conv(w, i + k, 3)),
+            conv: std::array::from_fn(|k| Conv::load(w, i + k, level)),
             mix: std::array::from_fn(|k| Mix::load(w, i + 3 + k)),
         }
     }
 
-    /// `x` holds `frames x bins x channels`; `y` is work space.
-    fn run(&self, pool: &Pool, frames: usize, x: &mut Vec<f32>, y: &mut Vec<f32>) {
-        let c = self.conv[0].n;
+    /// Runs in place on `x`, which holds `frames x bins x channels`; `y` is work
+    /// space of at least that size.
+    fn run(&self, pool: &Pool, frames: usize, x: &mut [f32], y: &mut [f32]) {
         let row = x.len() / frames;
-        let bins = row / c;
-        y.resize(x.len(), 0.0);
-        for f in &self.conv {
-            let (from, to) = (&*x, Shards::new(y));
-            pool.run(frames, &|t| {
-                SCRATCH.with_borrow_mut(|s| {
-                    // Three frames side by side, with an empty bin at both ends,
-                    // so that every 3 x 3 square is one piece of memory.
-                    let s = sized(&mut s[0], (bins + 2) * 3 * c);
-                    s[..3 * c].fill(0.0);
-                    s[(bins + 1) * 3 * c..].fill(0.0);
-                    for d in 0..3 {
-                        let near = (t + d).checked_sub(1).filter(|&n| n < frames).map(|n| &from[n * row..][..row]);
-                        for b in 0..bins {
-                            let o = &mut s[((b + 1) * 3 + d) * c..][..c];
-                            match near {
-                                Some(n) => o.copy_from_slice(&n[b * c..][..c]),
-                                None => o.fill(0.0),
-                            }
-                        }
-                    }
-                    // SAFETY: every task writes its own frame.
-                    f.run(s, 3 * c, bins, true, unsafe { to.piece(t * row, row) });
-                })
-            });
-            std::mem::swap(x, y);
-        }
+        let y = &mut y[..x.len()];
+        self.conv[0].run(pool, frames, x, y);
+        self.conv[1].run(pool, frames, y, x);
+        self.conv[2].run(pool, frames, x, y);
         let x = Shards::new(x);
         pool.run(frames, &|t| {
-            SCRATCH.with_borrow_mut(|[s, z]| {
-                // SAFETY: every task uses its own frame.
-                let x = unsafe { x.piece(t * row, row) };
-                let (s, z) = (sized(s, row), sized(z, c * self.mix[0].n));
-                for (b, v) in x.chunks_exact(c).enumerate() {
-                    v.iter().enumerate().for_each(|(i, v)| s[i * bins + b] = *v);
-                }
-                self.mix[0].run(s, z);
-                self.mix[1].run(z, s);
-                for (b, v) in x.chunks_exact_mut(c).enumerate() {
-                    v.iter_mut().enumerate().for_each(|(i, v)| *v += s[i * bins + b]);
-                }
+            SCRATCH.with_borrow_mut(|[s, _]| {
+                let y = &y[t * row..][..row];
+                let s = sized(s, self.conv[0].channels() * self.mix[0].n);
+                self.mix[0].run(y, &[], s);
+                // SAFETY: every task writes its own frame.
+                self.mix[1].run(s, y, unsafe { x.piece(t * row, row) });
             })
         });
     }
@@ -193,16 +281,15 @@ pub struct Voice {
     middle: Block,
     up: Vec<(Filter, Block)>,
     last: Filter,
-    fft: Fft,
+    fft: LongFft,
     hann: Vec<f32>,
-    twist: Vec<Cpx>,
 }
 
 #[derive(Default)]
 pub struct Work {
-    x: Vec<f32>,
+    /// The picture at each size, from the largest to the smallest.
+    x: [Vec<f32>; LEVELS + 1],
     y: Vec<f32>,
-    skips: Vec<Vec<f32>>,
     spec: Vec<f32>,
     /// What the network does not see: the frequencies above.
     above: Vec<Cpx>,
@@ -230,17 +317,17 @@ impl Voice {
         let first = Filter::conv(w, 0, 1);
         let mut i = 1;
         let mut down = vec![];
-        for _ in 0..LEVELS {
-            let block = Block::load(w, &mut i);
+        for level in 0..LEVELS {
+            let block = Block::load(w, &mut i, level);
             down.push((block, Filter::conv(w, i, 2)));
             i += 1;
         }
-        let middle = Block::load(w, &mut i);
+        let middle = Block::load(w, &mut i, LEVELS);
         let mut up = vec![];
-        for _ in 0..LEVELS {
+        for level in (0..LEVELS).rev() {
             let grow = Filter::grow(w, i);
             i += 1;
-            up.push((grow, Block::load(w, &mut i)));
+            up.push((grow, Block::load(w, &mut i, level)));
         }
         let angle = |i: usize| 2.0 * std::f64::consts::PI * i as f64 / long as f64;
         Voice {
@@ -253,33 +340,31 @@ impl Voice {
             middle,
             up,
             last: Filter::conv(w, i, 1),
-            fft: Fft::sized(SHORT),
+            fft: LongFft::new(SHORT, long / SHORT / 3),
             hann: (0..long).map(|i| (0.5 - 0.5 * angle(i).cos()) as f32).collect(),
-            twist: (0..long).map(|i| Cpx { re: angle(i).cos() as f32, im: -angle(i).sin() as f32 }).collect(),
         }
     }
 
     /// Runs the network in place on `spec`: `frames x bins x PARTS`.
     fn net(&self, pool: &Pool, w: &mut Work, frames: usize) {
         assert!(frames.is_multiple_of(GRAIN));
-        let Work { x, y, skips, spec, .. } = w;
-        skips.resize_with(LEVELS, Vec::new);
+        let Work { x, y, spec, .. } = w;
         let each = |f: &Filter, from: &[f32], to: &mut [f32], relu: bool| {
             let (a, b) = (self.bins * f.m, self.bins * f.n);
             let to = Shards::new(to);
             // SAFETY: every task writes its own frame.
             pool.run(frames, &|t| f.run(&from[t * a..][..a], f.m, self.bins, relu, unsafe { to.piece(t * b, b) }));
         };
-        x.resize(frames * self.bins * self.first.n, 0.0);
-        each(&self.first, spec, x, true);
         let (mut t, mut bins) = (frames, self.bins);
-        for ((block, f), skip) in self.down.iter().zip(skips.iter_mut()) {
-            block.run(pool, t, x, y);
-            std::mem::swap(x, skip);
-            (t, bins) = (t / 2, bins / 2);
+        sized(y, t * bins * self.first.n);
+        each(&self.first, spec, sized(&mut x[0], t * bins * self.first.n), true);
+        for (i, (block, f)) in self.down.iter().enumerate() {
             let c = f.m / 4;
-            x.resize(t * bins * f.n, 0.0);
-            let (from, to) = (&*skip, Shards::new(x));
+            let [from, to] = &mut x[i..i + 2] else { unreachable!() };
+            let from = &mut from[..t * bins * c];
+            block.run(pool, t, from, y);
+            (t, bins) = (t / 2, bins / 2);
+            let to = Shards::new(sized(to, t * bins * f.n));
             pool.run(t, &|t| {
                 SCRATCH.with_borrow_mut(|s| {
                     // Two frames side by side make every 2 x 2 square one piece.
@@ -295,49 +380,29 @@ impl Voice {
                 })
             });
         }
-        self.middle.run(pool, t, x, y);
-        for ((f, block), skip) in self.up.iter().zip(skips.iter().rev()) {
+        self.middle.run(pool, t, &mut x[LEVELS][..t * bins * self.middle.conv[0].channels()], y);
+        for (i, (f, block)) in self.up.iter().enumerate() {
             let c = f.n / 4;
-            y.resize(4 * t * bins * c, 0.0);
-            let (from, to) = (&*x, Shards::new(y));
+            let [to, from] = &mut x[LEVELS - 1 - i..LEVELS + 1 - i] else { unreachable!() };
+            let all = Shards::new(&mut to[..4 * t * bins * c]);
             pool.run(t, &|t| {
                 SCRATCH.with_borrow_mut(|s| {
                     let s = sized(&mut s[0], bins * f.n);
                     f.run(&from[t * bins * f.m..][..bins * f.m], f.m, bins, true, s);
                     let row = 2 * bins * c;
                     for d in 0..2 {
-                        // SAFETY: every task writes its own two frames.
-                        let o = unsafe { to.piece((2 * t + d) * row, row) };
-                        let k = &skip[(2 * t + d) * row..][..row];
-                        for ((o, k), v) in o.chunks_exact_mut(2 * c).zip(k.chunks_exact(2 * c)).zip(s.chunks_exact(4 * c)) {
-                            for ((o, k), v) in o.iter_mut().zip(k).zip(&v[2 * d * c..]) {
-                                *o = v * k;
-                            }
+                        // SAFETY: every task changes its own two frames.
+                        let o = unsafe { all.piece((2 * t + d) * row, row) };
+                        for (o, v) in o.chunks_exact_mut(2 * c).zip(s.chunks_exact(4 * c)) {
+                            o.iter_mut().zip(&v[2 * d * c..]).for_each(|(o, v)| *o *= v);
                         }
                     }
                 })
             });
-            std::mem::swap(x, y);
             (t, bins) = (2 * t, 2 * bins);
-            block.run(pool, t, x, y);
+            block.run(pool, t, &mut to[..t * bins * c], y);
         }
-        each(&self.last, x, spec, false);
-    }
-
-    /// Spectrum of one frame's samples, made from short ones.
-    fn forward(&self, z: &mut [Cpx], parts: &mut [Cpx]) {
-        let pieces = parts.len() / SHORT;
-        for (r, part) in parts.chunks_exact_mut(SHORT).enumerate() {
-            part.iter_mut().enumerate().for_each(|(i, v)| *v = z[pieces * i + r]);
-            self.fft.forward(part);
-        }
-        for (k, z) in z.iter_mut().enumerate() {
-            *z = parts[k % SHORT];
-            for r in 1..pieces {
-                let v = parts[r * SHORT + k % SHORT].mul(self.twist[r * k % self.long]);
-                *z = Cpx { re: z.re + v.re, im: z.im + v.im };
-            }
-        }
+        each(&self.last, &x[0][..t * bins * self.last.m], spec, false);
     }
 
     /// Returns only the voices in `x`, whose length must be `HOP` times one
@@ -352,16 +417,15 @@ impl Voice {
         w.edge.resize(frames, 0.0);
         let (spec, above, edge) = (Shards::new(&mut w.spec), Shards::new(&mut w.above), Shards::new(&mut w.edge));
         let at = |f: usize, i: usize| (f * HOP + i) as isize - (self.long / 2) as isize;
-        pool.run(frames, &|f| {
+        pool.run(frames, &|f| WAVE.with_borrow_mut(|[z, work]| {
             // Left goes in the real part and right in the imaginary part.
-            let mut z: Vec<Cpx> = (0..self.long)
-                .map(|i| {
-                    let p = at(f, i).unsigned_abs();
-                    let s = x[if p < x.len() { p } else { 2 * (x.len() - 1) - p }];
-                    Cpx { re: s[0] * self.hann[i], im: s[1] * self.hann[i] }
-                })
-                .collect();
-            self.forward(&mut z, &mut vec![Cpx::default(); self.long]);
+            z.clear();
+            z.extend((0..self.long).map(|i| {
+                let p = at(f, i).unsigned_abs();
+                let s = x[if p < x.len() { p } else { 2 * (x.len() - 1) - p }];
+                Cpx { re: s[0] * self.hann[i], im: s[1] * self.hann[i] }
+            }));
+            self.fft.forward(z, work);
             // SAFETY: every task writes its own frame.
             let s = unsafe { spec.piece(f * row, row) };
             for (k, s) in s.chunks_exact_mut(PARTS).enumerate() {
@@ -378,15 +442,16 @@ impl Voice {
                 o[top..].copy_from_slice(&z[self.long - self.bins - top + 1..][..top]);
                 e[0] = near_top(s);
             }
-        });
+        }));
         self.net(pool, w, frames);
 
         // Back to sound; the frames overlap, so they are added in order.
         let mut waves = std::mem::take(&mut w.y);
         waves.resize(frames * self.long * 2, 0.0);
         let to = Shards::new(&mut waves);
-        pool.run(frames, &|f| {
-            let mut z = vec![Cpx::default(); self.long];
+        pool.run(frames, &|f| WAVE.with_borrow_mut(|[z, work]| {
+            z.clear();
+            z.resize(self.long, Cpx::default());
             for (k, s) in w.spec[f * row..][..row].chunks_exact(PARTS).enumerate() {
                 // Conjugated, because a forward transform then works as inverse.
                 let (l, r) = (Cpx { re: s[0], im: s[1] }, Cpx { re: s[2], im: s[3] });
@@ -402,13 +467,13 @@ impl Voice {
                 z[self.bins..][..top].iter_mut().zip(lo).for_each(|(z, v)| *z = quieter(v));
                 z[self.long - self.bins - top + 1..][..top].iter_mut().zip(hi).for_each(|(z, v)| *z = quieter(v));
             }
-            self.forward(&mut z, &mut vec![Cpx::default(); self.long]);
+            self.fft.forward(z, work);
             // SAFETY: every task writes its own frame.
             let o = unsafe { to.piece(f * self.long * 2, self.long * 2) };
-            for ((o, z), h) in o.chunks_exact_mut(2).zip(&z).zip(&self.hann) {
+            for ((o, z), h) in o.chunks_exact_mut(2).zip(&*z).zip(&self.hann) {
                 (o[0], o[1]) = (z.re * h / self.long as f32, -z.im * h / self.long as f32);
             }
-        });
+        }));
         out.clear();
         out.resize(x.len(), [0.0; 2]);
         w.weight.clear();
@@ -469,16 +534,5 @@ mod tests {
     #[test]
     fn sounds_matches_reference() {
         matches(Voice::sounds(), 1.0, include_bytes!("../tests/data/sounds.bin"));
-    }
-
-    #[test]
-    fn long_spectrum_finds_a_tone() {
-        let v = Voice::new(Size::Small);
-        let mut z: Vec<Cpx> = (0..v.long).map(|i| v.twist[i * 700 % v.long]).map(|t| Cpx { re: t.re, im: -t.im }).collect();
-        v.forward(&mut z, &mut vec![Cpx::default(); v.long]);
-        for (k, z) in z.iter().enumerate() {
-            let want = if k == 700 { v.long as f32 } else { 0.0 };
-            assert!((z.re - want).abs() < 0.05 && z.im.abs() < 0.05, "bin {k}: {z:?}");
-        }
     }
 }

@@ -8,8 +8,8 @@
 
 use crate::kernels as k;
 use crate::pool::{Pool, Shards};
+use crate::weights::Weights;
 use std::cell::RefCell;
-use std::collections::HashMap;
 
 pub const BINS: usize = 1025;
 /// Full number of refinement passes; fewer is faster and less thorough.
@@ -34,48 +34,13 @@ fn bands() -> Vec<usize> {
 
 // ---------------------------------------------------------------- weights
 
-pub(crate) struct Weights(HashMap<String, (Vec<usize>, Vec<f32>)>);
-
-fn half(h: u16) -> f32 {
-    let (s, e, m) = ((h as u32 >> 15) << 31, (h >> 10) & 31, (h & 1023) as f32);
-    let v = if e == 0 { m * 2f32.powi(-24) } else { (1.0 + m / 1024.0) * 2f32.powi(e as i32 - 15) };
-    f32::from_bits(v.to_bits() | s)
-}
-
-impl Weights {
-    pub(crate) fn parse(mut d: &[u8]) -> Weights {
-        fn take<'a>(d: &mut &'a [u8], n: usize) -> &'a [u8] {
-            let (a, b) = d.split_at(n);
-            *d = b;
-            a
-        }
-        let u32_ = |d: &mut &[u8]| u32::from_le_bytes(take(d, 4).try_into().unwrap()) as usize;
-        assert_eq!(take(&mut d, 4), b"MMW1", "bad weight file");
-        let n = u32_(&mut d);
-        let mut map = HashMap::new();
-        for _ in 0..n {
-            let len = take(&mut d, 1)[0] as usize;
-            let name = String::from_utf8(take(&mut d, len).to_vec()).unwrap();
-            let rank = take(&mut d, 1)[0];
-            let shape: Vec<usize> = (0..rank).map(|_| u32_(&mut d)).collect();
-            let raw = take(&mut d, 2 * shape.iter().product::<usize>());
-            let data = raw.chunks_exact(2).map(|b| half(u16::from_le_bytes([b[0], b[1]]))).collect();
-            map.insert(name, (shape, data));
-        }
-        Weights(map)
-    }
-
-    /// Shape and numbers of one tensor.
-    pub(crate) fn take(&mut self, name: &str) -> (Vec<usize>, Vec<f32>) {
-        self.0.remove(name).unwrap_or_else(|| panic!("missing weight {name}"))
-    }
-
+impl Weights<'_> {
     fn get(&mut self, name: String) -> Vec<f32> {
         self.take(&name).1
     }
 
     fn dense(&mut self, name: String, bias: bool) -> Dense {
-        let (shape, w) = self.0.remove(&format!("{name}.weight")).expect("missing dense weight");
+        let (shape, w) = self.take(&format!("{name}.weight"));
         let (o, i) = (shape[0], shape[1]);
         let mut p = Vec::new();
         k::pack(i, o, &mut p, |r, c| w[c * i + r]);
@@ -503,7 +468,7 @@ impl Net {
             mix_b: w.get("mix.bias".into()),
             mix_act: w.get("mix_act.weight".into())[0],
         };
-        assert!(w.0.is_empty(), "unused weights: {:?}", w.0.keys());
+        assert!(w.is_empty(), "unused weights: {:?}", w.names());
         net
     }
 

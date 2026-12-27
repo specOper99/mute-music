@@ -19,6 +19,9 @@ const SILENCE: f32 = 1e-4;
 /// What the voice network should hear before the sound it is asked about, at
 /// least (0.3 s). For speech, more was measured to gain nothing.
 const BEFORE: usize = 12 * voice::HOP;
+/// How far the last check may turn a sound down: by 4 dB. More was measured to
+/// silence other sounds for little gain.
+const CHECK: f32 = 0.63;
 
 /// One stereo sample.
 pub type Frame = [f32; 2];
@@ -73,9 +76,12 @@ impl Config {
         Config { lookahead: 43 * HOP, ahead: 190 * 440, ..Config::live() }
     }
 
-    /// Most new samples one step can take.
+    /// Most new samples one step can take; 0 if the window is too short.
     pub fn max_step(&self) -> usize {
-        self.window - self.lookahead - self.fade - N
+        if self.finds_music() {
+            return self.window.saturating_sub(self.lookahead + self.fade + N);
+        }
+        self.full_steps(false).last().map_or(0, |(_, n)| *n)
     }
 
     /// Whether the network that finds music is used; only that one needs the whole
@@ -86,6 +92,28 @@ impl Config {
 
     fn finds_singing(&self) -> bool {
         self.remove_singing && self.music < 1.0
+    }
+
+    /// The networks look at the sound in blocks of about 0.7 s, so these are the
+    /// longest steps for one block, two blocks and so on, with the number of
+    /// blocks. They waste nothing. With `rich`, the networks also hear at least
+    /// 0.6 s of what came before instead of 0.3 s, which leaves up to a decibel
+    /// less music. Empty if the network that finds music is used: it has no blocks.
+    pub fn full_steps(&self, rich: bool) -> Vec<(usize, usize)> {
+        if self.finds_music() {
+            return vec![];
+        }
+        let most = (self.window / voice::HOP + 1) / voice::GRAIN;
+        let before = if rich { 2 * BEFORE } else { BEFORE };
+        let step = |n: usize| ((n * voice::GRAIN - 1) * voice::HOP).checked_sub(before + self.delay());
+        (1..=most).filter_map(|n| step(n).map(|s| (n, s))).collect()
+    }
+
+    /// How much of `waiting` samples to take next, if normally it is `step`. More
+    /// than that waits only after a delay; longer steps then help to catch up.
+    pub fn next_step(&self, waiting: usize, step: usize) -> usize {
+        let long = waiting.min(self.max_step());
+        self.full_steps(false).into_iter().rfind(|&(_, n)| n <= long).map_or(long, |(_, n)| n).max(step.min(long))
     }
 
     /// Samples by which the output of a step trails its input.
@@ -231,14 +259,25 @@ impl Remover {
             return;
         }
         let from = self.context(start);
+        let (x, voices) = (&self.hist[from..], &self.voices[from..]);
         self.rest.clear();
-        self.rest.extend(self.hist[from..].iter().zip(&self.voices[from..]).map(|(x, v)| [x[0] - v[0], x[1] - v[1]]));
-        self.nets.sounds.get_or_init(Voice::sounds).extract(&self.pool, &mut self.voice_work, &self.rest, &mut self.voices_new);
+        self.rest.extend(x.iter().zip(voices).map(|(x, v)| [x[0] - v[0], x[1] - v[1]]));
+        let sounds = self.nets.sounds.get_or_init(Voice::sounds);
+        sounds.extract(&self.pool, &mut self.voice_work, &self.rest, &mut self.voices_new);
+        for (s, v) in self.voices_new.iter_mut().zip(voices) {
+            *s = [s[0] + v[0], s[1] + v[1]];
+        }
+        if !alone {
+            // Asked about everything at once, the same network makes other
+            // mistakes, so it also catches music that passed as a voice. It may
+            // take a voice or another sound for music too, hence the limit.
+            sounds.extract(&self.pool, &mut self.voice_work, x, &mut self.voices_two);
+            self.agree(start - from, CHECK);
+        }
         let left = self.cfg.music;
-        let i = start - from..end - from;
         self.buf.clear();
-        let parts = self.voices[start..end].iter().zip(&self.rest[i.clone()]).zip(&self.voices_new[i]);
-        self.buf.extend(parts.map(|((v, x), s)| std::array::from_fn(|c| v[c] + s[c] + left * (x[c] - s[c]))));
+        let both = self.hist[start..end].iter().zip(&self.voices_new[start - from..]);
+        self.buf.extend(both.map(|(x, s)| std::array::from_fn(|c| s[c] + left * (x[c] - s[c]))));
     }
 
     /// Where a network should start listening to be asked about `start`. These
@@ -260,16 +299,17 @@ impl Remover {
         let from = start.max(from) - from;
         if self.cfg.size == Size::Full {
             self.nets.voice(Size::Small).extract(&self.pool, &mut self.voice_work, x, &mut self.voices_two);
-            self.agree(from);
+            self.agree(from, 0.0);
         }
         let new = &self.voices_new[from..];
         self.voices[w - new.len()..].copy_from_slice(new);
     }
 
     /// Keeps the quieter of `voices_new` and `voices_two` at every moment and
-    /// frequency, from sample `from` on. The networks make different mistakes,
-    /// so music that one of them lets through is mostly caught by the other.
-    fn agree(&mut self, from: usize) {
+    /// frequency, from sample `from` on. Two networks make different mistakes, so
+    /// music that one of them lets through is mostly caught by the other. Nothing
+    /// in `voices_new` gets quieter than `least` times what it was.
+    fn agree(&mut self, from: usize, least: f32) {
         let (a, b) = (&mut self.voices_new, &self.voices_two);
         let len = a.len();
         let mut sum = vec![[0.0f32; 3]; len - from];
@@ -291,7 +331,15 @@ impl Remover {
                 let j = (N - k) % N;
                 let (x, y) = (split([za[k], za[j]]), split([zb[k], zb[j]]));
                 let size = |v: Cpx| v.re * v.re + v.im * v.im;
-                [za[k], za[j]] = join(std::array::from_fn(|c| if size(x[c]) < size(y[c]) { x[c] } else { y[c] }));
+                [za[k], za[j]] = join(std::array::from_fn(|c| {
+                    if size(x[c]) < size(y[c]) {
+                        x[c]
+                    } else if size(y[c]) >= least * least * size(x[c]) {
+                        y[c]
+                    } else {
+                        Cpx { re: x[c].re * least, im: x[c].im * least }
+                    }
+                }));
             }
             self.fft.inverse(&mut za);
             for i in 0..N {
@@ -411,6 +459,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn full_steps_fill_their_blocks() {
+        let c = Config::live();
+        let steps = c.full_steps(false);
+        assert_eq!(steps.len(), 5);
+        let frames = |n: usize| {
+            let r = Remover::new(Arc::default(), Arc::new(Pool::new(1)), c);
+            (c.window - r.context(c.window - c.delay() - n)) / voice::HOP + 1
+        };
+        for (blocks, n) in &steps[..4] {
+            assert_eq!((frames(*n), frames(n + 1)), (blocks * voice::GRAIN, (blocks + 1) * voice::GRAIN));
+        }
+        let steps: Vec<usize> = steps.into_iter().map(|(_, n)| n).collect();
+        // Normal, slightly late, very late.
+        assert_eq!(c.next_step(steps[0] + 9, steps[0]), steps[0]);
+        assert_eq!(c.next_step(20_000, 20_000), 20_000);
+        assert_eq!(c.next_step(steps[2] + 9, steps[0]), steps[2]);
+        let old = Config { more_sounds: true, ..c };
+        assert_eq!(old.next_step(30_000, 20_000), 30_000);
+    }
+
+    #[test]
+    fn takes_the_longest_step() {
+        let x: Vec<Frame> = (0..200_000).map(|i| [(i as f32 * 0.05).sin() * 0.2; 2]).collect();
+        let (nets, pool) = (Arc::<Nets>::default(), Arc::new(Pool::new(8)));
+        let small = Config { size: Size::Small, ..Config::live() };
+        for cfg in [Config::live(), small, Config { voices_only: true, ..small }, Config { more_sounds: true, passes: 1, ..small }, Config { size: Size::Small, ..Config::files() }] {
+            let mut out = vec![];
+            let mut r = Remover::new(nets.clone(), pool.clone(), cfg);
+            r.step(&x[..cfg.max_step()], &mut out);
+            assert!(cfg.max_step() > 2 * RATE && out.len() == cfg.max_step() && out.iter().flatten().all(|v| v.is_finite()));
+        }
+    }
+
+    #[test]
     fn splits_and_joins_left_and_right() {
         let x = [Cpx { re: 0.3, im: -0.7 }, Cpx { re: 1.1, im: 0.2 }];
         let y = join(split(x));
@@ -423,11 +505,14 @@ mod tests {
         let tone = |i: usize, f: f32| (i as f32 * f).sin() * 0.5;
         let n = 20 * HOP;
         // Both hear the low tone on the left; only the first hears the rest.
-        r.voices_new = (0..n).map(|i| [tone(i, 0.05) + tone(i, 0.5), tone(i, 0.2)]).collect();
-        r.voices_two = (0..n).map(|i| [tone(i, 0.05), 0.0]).collect();
-        r.agree(4 * HOP);
-        for (i, v) in r.voices_new.iter().enumerate().take(n - 2 * HOP).skip(5 * HOP) {
-            assert!((v[0] - tone(i, 0.05)).abs() < 0.01 && v[1].abs() < 0.01, "sample {i}: {v:?}");
+        for least in [0.0, 0.5] {
+            r.voices_new = (0..n).map(|i| [tone(i, 0.05) + tone(i, 0.5), tone(i, 0.2)]).collect();
+            r.voices_two = (0..n).map(|i| [tone(i, 0.05), 0.0]).collect();
+            r.agree(4 * HOP, least);
+            for (i, v) in r.voices_new.iter().enumerate().take(n - 2 * HOP).skip(5 * HOP) {
+                let want = [tone(i, 0.05) + least * tone(i, 0.5), least * tone(i, 0.2)];
+                assert!((v[0] - want[0]).abs() < 0.01 && (v[1] - want[1]).abs() < 0.01, "sample {i}: {v:?}");
+            }
         }
     }
 

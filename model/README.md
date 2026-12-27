@@ -8,8 +8,8 @@ Tsinghua University: <https://huggingface.co/JusperLee/TIGER-DnR>,
 revision `b7a59560bbca10febbcd46fb01600f868e587f57`.
 
 * Weights: Apache License 2.0, as stated on the model page (`LICENSE`).
-  **Changed:** only the music network is kept, numbers are stored in 16 instead
-  of 32 bits, and the four attention heads are stored together.
+  **Changed:** only the music network is kept, numbers are rounded to about 8
+  bits and compressed, and the four attention heads are stored together.
 * Network design and original code: MIT (`TIGER-CODE-LICENSE`).
 * Paper: *TIGER: Time-frequency Interleaved Gain Extraction and Reconstruction
   for Efficient Speech Separation*, arXiv:2410.01469.
@@ -31,8 +31,9 @@ SHA-256 of the originals:
 * `ce74ef3b6a6024ce44211a07be9cf8bc6d87728cc852a68ab34eb8e58cde9c8b` Kim_Vocal_2.onnx
 * `1deb7295acd3206bc9582a5d92f1b0a74bf3f41c7c1fb78a0ac0123cde4372db` UVR_MDXNET_2_9682.onnx
 
-**Changed:** numbers are stored in 16 instead of 32 bits, and each normalisation
-is merged into one scale and one offset.
+**Changed:** numbers are rounded to about 8 bits and compressed
+(`tools/weights.py`), and each normalisation is merged into one scale and one
+offset.
 
 **Licence: not clearly stated.** The download page names none. The UVR README
 asks developers who use "UVR's code or models" to "honor the MIT license by

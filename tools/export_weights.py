@@ -2,8 +2,7 @@
 
     python tools/export_weights.py model.safetensors model/music.bin
 
-Format: b"MMW1", u32 count, then per tensor: u8 name length, name, u8 rank,
-u32 dims, little-endian float16 data.
+The format is described in weights.py.
 ``--fixture`` also writes a reference input/output pair for the Rust tests.
 """
 import argparse
@@ -11,6 +10,10 @@ import struct
 import numpy as np
 import torch
 import tiger_net
+import weights
+
+#: How far the rounding error lies below the weights, in dB.
+PRECISION = 45
 
 
 def main():
@@ -21,20 +24,14 @@ def main():
     p.add_argument("--fixture")
     a = p.parse_args()
     net = tiger_net.load(a.weights, a.net)
-    worst = 0.0
-    with open(a.output, "wb") as f:
-        sd = {k: v for k, v in net.state_dict().items()
-              if ".loc_glo_fus.4." not in k}  # never used by the network
-        f.write(b"MMW1" + struct.pack("<I", len(sd)))
-        for k, v in sd.items():
-            x = v.numpy().astype(np.float32)
-            h = x.astype(np.float16)
-            assert np.isfinite(h).all(), k
-            worst = max(worst, float(np.abs(h - x).max() / (np.abs(x).max() + 1e-12)))
-            f.write(struct.pack("<B", len(k)) + k.encode() + struct.pack("<B", x.ndim))
-            f.write(struct.pack(f"<{x.ndim}I", *x.shape) + h.astype("<f2").tobytes())
-            v.copy_(torch.from_numpy(h.astype(np.float32)))
-    print(f"{len(sd)} tensors, worst float16 rounding {worst:.1e} of tensor peak")
+    out = []
+    for k, v in net.state_dict().items():
+        if ".loc_glo_fus.4." not in k:  # never used by the network
+            data, rounded = weights.store(k, v.numpy(), PRECISION)
+            out.append(data)
+            v.copy_(torch.from_numpy(rounded))
+    weights.write(a.output, out)
+    print(f"{len(out)} tensors, {sum(map(len, out)) / 1e6:.2f} MB")
     if a.fixture:
         T, g = 37, torch.Generator().manual_seed(1)
         env = torch.logspace(1, -2, tiger_net.BINS)[None, None, :, None]

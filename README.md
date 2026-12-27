@@ -9,7 +9,7 @@ you ask for voices only.
 * **Web page** you host yourself, to clean files from any phone or computer, or
   to listen to a browser tab without its music
 
-It is one program of about 67 MB with the models inside. It needs no graphics
+It is one program of about 33 MB with the models inside. It needs no graphics
 card, no Python and no internet connection. Nothing you play leaves your
 computer.
 
@@ -44,9 +44,9 @@ Calls and games are not a good fit: they cannot wait a second.
 |---|---|
 | `--voices-only` | keep voices and nothing else: lets the least music through |
 | `--more-sounds` | keep more of the deep and quiet sounds that can go with the music, but let more music through |
-| `--delay 2` | longer delay: leaves time for the better voice models |
+| `--delay 2` | longer delay: the models hear more of what follows, so less music is left; also leaves slower computers time for the full models |
 | `--keep-music 20` | leave 20 % of the music in |
-| `--small` | use one small model for everything: a fifth of the work, a little more music left |
+| `--small` | use one small model for everything: a sixth of the work, a little more music left |
 | `--remove-singing` | treat singing as music, so songs go mostly quiet |
 | `--no-default` | only for apps you point at "No Music" yourself |
 | `--output NAME` | play through another device (names: `wpctl status -n`) |
@@ -98,15 +98,17 @@ and nobody speaks (0 is best):
 
 | | Music left behind speech | Music left behind other sounds | Sounds lost | Music alone |
 |---|---|---|---|---|
-| default | -19.8 dB | -18.1 dB | 2.0 dB | -36 dB |
-| `--small` | -18.9 dB | -17.6 dB | 2.2 dB | -43 dB |
-| `--more-sounds` | -18.3 dB | -15.0 dB | 0.7 dB | -31 dB |
-| `--more-sounds --small` | -16.7 dB | -14.5 dB | 0.6 dB | -25 dB |
-| `--voices-only` | -21.7 dB | | all | -45 dB |
+| default | -20.8 dB | -18.7 dB | 2.4 dB | -37 dB |
+| default with `--delay 2` | -21.5 dB | -19.9 dB | 2.6 dB | -41 dB |
+| `--small` | -18.8 dB | -17.7 dB | 2.2 dB | -43 dB |
+| `--more-sounds` | -18.3 dB | -15.1 dB | 0.7 dB | -31 dB |
+| `--more-sounds --small` | -16.9 dB | -14.5 dB | 0.6 dB | -25 dB |
+| `--voices-only` | -21.6 dB | | all | -44 dB |
 | `--voices-only --small` | -18.8 dB | | most | -31 dB |
 
 All settings make speech less than half a decibel quieter. With Arabic speech
-(18 mixes), the first four left -15.9, -14.8, -15.5 and -13.9 dB of music. Take
+(18 mixes), the default left -16.8 dB of music, `--small` -14.8, `--more-sounds`
+-15.4, and the last two together -13.8. Take
 the numbers as a guide, not as a benchmark.
 
 What to expect:
@@ -135,19 +137,20 @@ Share of the available time that live mode needs on one fast desktop processor
 
 | Threads | Default: full | small | `--more-sounds`: full | small | `--voices-only`: full | small |
 |---|---|---|---|---|---|---|
-| 1 | 334 % | 68 % | 434 % | 237 % | 268 % | 68 % |
-| 4 | 89 % | 18 % | 120 % | 65 % | 73 % | 19 % |
-| 8 | 53 % | 10 % | 75 % | 39 % | 47 % | 11 % |
+| 1 | 182 % | 30 % | 289 % | 197 % | 122 % | 30 % |
+| 2 | 93 % | 15 % | 147 % | 101 % | 62 % | 15 % |
+| 4 | 49 % | 8 % | 79 % | 55 % | 33 % | 8 % |
+| 8 | 30 % | 5 % | 49 % | 34 % | 20 % | 5 % |
 
-Files take less than a third of their playing time with 8 threads. Live mode uses
-350 to 650 MB of memory.
+Files take about a sixth of their playing time with 8 threads. Live mode uses
+350 to 450 MB of memory, about 125 MB with `--small`.
 
 Live mode measures the computer when it starts and picks the best models that
-fit the delay; if none fit, it makes the delay longer. With the normal delay of
-one second, that is the small model even on the processor above; `--delay 2`
-leaves time for the full ones. If the computer gets busy
-later, it switches to lighter models for a while. A sudden slowdown can cause
-one short gap.
+fit the delay; if none fit, it makes the delay longer. On the processor above,
+the full models fit the normal delay of one second with 8 or 4 threads, and a
+delay of two seconds with 2 threads. On slower computers it uses the small model
+instead. If the computer gets busy later, it switches to lighter models for a
+while. A sudden slowdown can cause one short gap.
 
 `mute-music bench` shows the numbers for your computer. While nothing plays,
 the model rests.
@@ -171,16 +174,22 @@ been built or run on Windows, macOS or ARM.
    `--more-sounds` uses the music branch of
    [TIGER-DnR](https://huggingface.co/JusperLee/TIGER-DnR) instead, which looks
    for the music and takes it out.
-3. The two parts are added, and the pieces are joined with short crossfades.
+3. **Check.** The two parts are added. The network from step 2 also listens to
+   the original, and where it hears less than the sum, the sum is turned down, by
+   4 dB at most. `--more-sounds` and `--voices-only` skip this step.
+4. The pieces are joined with short crossfades.
 
-The networks run on an engine written for them, without other libraries. Tests
-compare each one with the original.
+The networks run on an engine written for them, without other libraries. Most of
+their work is in 3 x 3 filters, which it does with Winograd's method: a quarter
+of the multiplications for the same result. The models are stored with 7 to 8
+bits per number, which changes the scores for speech by less than 0.1 dB. Tests compare each network with the original.
 
 | Path | Content |
 |---|---|
 | `src/voice.rs` | the voice networks and the one that keeps every sound but music |
 | `src/net.rs` | the music network, for `--more-sounds` and `--remove-singing` |
 | `src/kernels.rs`, `pool.rs`, `fft.rs` | arithmetic and threads |
+| `src/weights.rs` | reading the compressed models |
 | `src/stream.rs` | windows, crossfades, stereo |
 | `src/singing.rs` | finding singing by its pitch, for `--remove-singing` |
 | `src/live.rs`, `pace.rs` | the PipeWire device and delay control |

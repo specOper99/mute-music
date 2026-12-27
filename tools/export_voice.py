@@ -3,15 +3,17 @@
     python tools/export_voice.py Kim_Vocal_2.onnx model/voice.bin tests/data/voice.bin
     python tools/export_voice.py UVR_MDXNET_2_9682.onnx model/voice-small.bin tests/data/voice-small.bin
 
-Reads the ONNX file directly. The format of the result is the one described in
-export_weights.py. The last file holds reference output for the Rust tests
+Reads the ONNX file directly. The format of the result is described in
+weights.py. The last file holds reference output for the Rust tests
 (needs onnxruntime): every 13th bin for the input made by ``example``.
 """
-import struct
 import sys
 import numpy as np
+import weights
 
 FRAMES, EPS = 256, 1e-5
+#: How far the rounding error lies below the weights, in dB.
+PRECISION = 45
 
 
 def varint(b, i):
@@ -42,7 +44,7 @@ def fields(b):
 def read(data):
     """Returns the layers and the weights; the weights are views into `data`."""
     graph = next(v for f, v in fields(memoryview(data)) if f == 7)
-    layers, weights = [], {}
+    layers, tensors = [], {}
     for f, v in fields(graph):
         if f == 1:
             q = list(fields(v))
@@ -64,8 +66,8 @@ def read(data):
                     name = bytes(w).decode()
                 elif k == 9:
                     raw = w
-            weights[name] = np.frombuffer(raw, "<f4").reshape(shape)
-    return layers, weights
+            tensors[name] = np.frombuffer(raw, "<f4").reshape(shape)
+    return layers, tensors
 
 
 def example(bins, frames):
@@ -80,15 +82,12 @@ def main():
     data = bytearray(open(src, "rb").read())
     layers, w = read(data)
     bins = next(w[i[1]].shape[0] for op, i in layers if op == "MatMul")
-    out, worst = [], 0.0
+    out = []
 
     def store(name, view, value):
-        nonlocal worst
-        half = value.astype(np.float16)
-        assert np.isfinite(half).all(), name
-        worst = max(worst, float(np.abs(half - value).max() / np.abs(value).max()))
-        view[...] = half
-        out.append((name, half))
+        data, rounded = weights.store(name, value, PRECISION)
+        view[...] = rounded
+        out.append(data)
 
     def norm(inputs):
         g, b, mean, var = (w[i] for i in inputs[1:])
@@ -118,12 +117,8 @@ def main():
         else:
             continue
         n += 1
-    with open(dst, "wb") as f:
-        f.write(b"MMW1" + struct.pack("<I", len(out)))
-        for name, v in out:
-            f.write(struct.pack("<B", len(name)) + name.encode() + struct.pack("<B", v.ndim))
-            f.write(struct.pack(f"<{v.ndim}I", *v.shape) + v.astype("<f2").tobytes())
-    print(f"{n} layers, {sum(v.size for _, v in out) / 1e6:.2f} M numbers, worst float16 rounding {worst:.1e} of peak")
+    weights.write(dst, out)
+    print(f"{n} layers, {sum(map(len, out)) / 1e6:.2f} MB")
 
     import onnxruntime
     frames = 32

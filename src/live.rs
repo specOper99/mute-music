@@ -6,10 +6,9 @@
 //! behind. The visible device is a PipeWire filter whose only job is to tell
 //! players how long the processing takes, so they delay the picture to match.
 
-use crate::pace::tune;
+use crate::pace::{tune, Load};
 use crate::{opts::Opts, to_bytes, to_frames, Engine, Res};
 use mute_music::stream::{Config, Frame, RATE};
-use mute_music::voice::Size;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
@@ -274,8 +273,8 @@ pub fn run(o: &Opts) -> Res<()> {
         if q.ended {
             return Err("the connection to PipeWire was closed".into());
         }
-        // Falling behind makes the next step larger, which is cheaper per second.
-        let n = q.frames.len().min(cfg.max_step());
+        // Not from `cfg`: a lighter setting may be in use.
+        let n = r.cfg.next_step(q.frames.len(), p.step);
         let input: Vec<Frame> = q.frames.drain(..n).collect();
         drop(q);
         let mut out = Vec::with_capacity(n);
@@ -324,68 +323,9 @@ impl Ledger {
     }
 }
 
-/// Switches to lighter settings while the computer is too busy, for example
-/// because another program slows the processor down, and back afterwards.
-struct Load {
-    wanted: Config,
-    slow: u32,
-    since: Instant,
-    retry: Duration,
-}
-
-impl Load {
-    fn new(wanted: Config) -> Load {
-        Load { wanted, slow: 0, since: Instant::now(), retry: Duration::from_secs(60) }
-    }
-
-    /// `share` is the time the step took, divided by the time it covers.
-    fn after_step(&mut self, cfg: &mut Config, share: f32) {
-        self.slow = if share > 0.85 { self.slow + 1 } else { 0 };
-        let light = cfg.size != self.wanted.size || cfg.more_sounds != self.wanted.more_sounds;
-        if self.slow >= 2 {
-            self.slow = 0;
-            if cfg.size == Size::Full {
-                cfg.size = Size::Small;
-            } else if cfg.finds_music() && !cfg.remove_singing {
-                cfg.more_sounds = false;
-            } else {
-                return;
-            }
-            if !light {
-                eprintln!("The computer is busy: using a lighter setting for a while.");
-            }
-            self.since = Instant::now();
-        } else if light && share < 0.5 && self.since.elapsed() > self.retry {
-            (cfg.size, cfg.more_sounds) = (self.wanted.size, self.wanted.more_sounds);
-            // If it is still too much, wait longer the next time.
-            self.retry = (self.retry * 2).min(Duration::from_secs(600));
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn busy_computer_gets_lighter_settings_and_recovers() {
-        let mut cfg = Config { more_sounds: true, ..Config::live() };
-        let mut l = Load::new(cfg);
-        l.after_step(&mut cfg, 0.9);
-        l.after_step(&mut cfg, 0.4);
-        l.after_step(&mut cfg, 0.9);
-        assert_eq!((cfg.size, cfg.more_sounds), (Size::Full, true), "one slow step is no reason");
-        l.after_step(&mut cfg, 0.9);
-        assert_eq!((cfg.size, cfg.more_sounds), (Size::Small, true));
-        l.after_step(&mut cfg, 1.1);
-        l.after_step(&mut cfg, 1.1);
-        assert_eq!((cfg.size, cfg.more_sounds), (Size::Small, false));
-        l.after_step(&mut cfg, 0.2);
-        assert!(!cfg.more_sounds, "not back before the wait is over");
-        l.retry = Duration::ZERO;
-        l.after_step(&mut cfg, 0.2);
-        assert_eq!((cfg.size, cfg.more_sounds), (Size::Full, true));
-    }
 
     #[test]
     fn ledger_drops_only_what_is_late() {

@@ -4,9 +4,10 @@
 //! must carry the `X-Mute-Music` header, which other websites cannot send, so
 //! a page you visit cannot use your server behind your back.
 
-use crate::pace::{tune, Plan};
+use crate::pace::{tune, Load, Plan};
 use crate::{media, opts::Opts, Engine, Res};
 use mute_music::stream::{Config, Frame, Remover, RATE};
+use mute_music::voice::Size;
 use std::collections::HashMap;
 use std::fs::File;
 use std::hash::{BuildHasher, Hasher};
@@ -14,7 +15,7 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::*};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const PAGE: &str = include_str!("page.html");
@@ -47,7 +48,7 @@ struct Job {
 }
 
 struct Session {
-    remover: Mutex<Remover>,
+    remover: Mutex<(Remover, Load)>,
     touched: Mutex<Instant>,
 }
 
@@ -57,6 +58,8 @@ struct Server {
     step: usize,
     live: Config,
     pace: Plan,
+    /// The same for keeping more sounds and for removing singing, once needed.
+    heavy: [OnceLock<(Config, Plan)>; 2],
     dir: PathBuf,
     jobs: Mutex<HashMap<String, Job>>,
     streams: Mutex<HashMap<String, Arc<Session>>>,
@@ -78,6 +81,7 @@ pub fn run(o: &Opts) -> Res<()> {
         step: o.step,
         live,
         pace,
+        heavy: Default::default(),
         dir,
         jobs: Mutex::default(),
         streams: Mutex::default(),
@@ -440,17 +444,32 @@ impl Server {
     // ------------------------------------------------------------- live
 
     fn open_stream(&self, r: &Request) -> Reply {
+        let mut cfg = Self::wish(r, self.live);
+        let mut pace = self.pace;
+        if cfg.finds_music() {
+            // Needs more work than what was planned for; found out only once.
+            let plan = &self.heavy[cfg.remove_singing as usize];
+            let (c, p) = *plan.get_or_init(|| {
+                let wanted = Config { music: 0.0, size: Size::Full, ..cfg };
+                let (c, p, _) = tune(&self.engine, wanted, 1.0, false);
+                (c, p)
+            });
+            (cfg, pace) = (Config { music: cfg.music, ..c }, p);
+        }
         let mut all = self.streams.lock().unwrap();
         if all.len() >= MAX_STREAMS {
             return problem("503 Service Unavailable", "too many people are listening right now");
         }
-        let cfg = Self::wish(r, self.live);
+        if !all.is_empty() {
+            // The plans are for one listener at a time.
+            cfg.size = Size::Small;
+        }
         let id = new_id();
-        let s = Session { remover: Mutex::new(self.engine.remover(cfg)), touched: Mutex::new(Instant::now()) };
+        let s = Session { remover: Mutex::new((self.engine.remover(cfg), Load::new(cfg))), touched: Mutex::new(Instant::now()) };
         all.insert(id.clone(), Arc::new(s));
         reply("201 Created", format!(
             "{{\"id\":{},\"rate\":{RATE},\"step\":{},\"maxStep\":{},\"buffer\":{},\"trail\":{}}}",
-            json(&id), self.pace.step, cfg.max_step(), self.pace.buffer, cfg.delay()
+            json(&id), pace.step, cfg.max_step(), pace.buffer, cfg.delay()
         ))
     }
 
@@ -459,7 +478,7 @@ impl Server {
         let Some(s) = self.streams.lock().unwrap().get(id).cloned() else {
             return Ok(problem("404 Not Found", "this live session has ended"));
         };
-        let max = self.live.max_step() as u64 * 4;
+        let max = self.live.window as u64 * 4;
         if *left > max || !left.is_multiple_of(4) {
             return Ok(problem("400 Bad Request", "wrong amount of audio"));
         }
@@ -470,7 +489,16 @@ impl Server {
         let x: Vec<Frame> = b.chunks_exact(4).map(|b| [v(b), v(&b[2..])]).collect();
         let mut y = Vec::with_capacity(x.len());
         *s.touched.lock().unwrap() = Instant::now();
-        s.remover.lock().unwrap().step(&x, &mut y);
+        {
+            let mut s = s.remover.lock().unwrap();
+            let (r, load) = &mut *s;
+            let start = Instant::now();
+            // A lighter setting may take less at once than the page was told.
+            for x in x.chunks(r.cfg.max_step()) {
+                r.step(x, &mut y);
+            }
+            load.after_step(&mut r.cfg, start.elapsed().as_secs_f32() * RATE as f32 / x.len().max(1) as f32);
+        }
         *s.touched.lock().unwrap() = Instant::now();
         let body = y.iter().flatten().flat_map(|v| ((v * 32768.0).round() as i16).to_le_bytes()).collect();
         Ok(Reply { status: "200 OK", kind: "application/octet-stream", body })

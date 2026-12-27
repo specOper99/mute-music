@@ -3,6 +3,8 @@
 //! Every loop is written once in plain Rust and compiled several times for
 //! different instruction sets; the best one the CPU offers is used at run time.
 
+use crate::fft::Cpx;
+
 /// Width of a packed weight panel.
 pub const NR: usize = 16;
 
@@ -173,6 +175,420 @@ pub fn matmul(a: &[f32], sa: usize, rows: usize, m: usize, b: &[f32], n: usize, 
     }
     matmul_auto(a, sa, rows, m, b, n, out, so)
 }
+
+/// Rows of the packed matrix that [`mix`] works on at a time.
+const MIX: usize = 12;
+/// Longest piece of a sum that [`mix`] does in one go, to stay in the fast cache.
+const MIX_PART: usize = 512;
+
+/// Packs an `m x n` matrix given by `get(row, col)` for [`mix`].
+pub fn pack_mix(m: usize, n: usize, get: impl Fn(usize, usize) -> f32) -> Vec<f32> {
+    let mut out = vec![0.0; m * n.next_multiple_of(MIX)];
+    for (g, group) in out.chunks_exact_mut((m * MIX).max(1)).enumerate() {
+        for (r, row) in group.chunks_exact_mut(MIX).enumerate() {
+            for (i, v) in row.iter_mut().enumerate().take(n - g * MIX) {
+                *v = get(r, g * MIX + i);
+            }
+        }
+    }
+    out
+}
+
+
+#[inline(always)]
+fn mix_body<const F: bool, const MR: usize>(
+    x: &[f32], c: usize, m: usize, w: &[f32], n: usize, k: &[f32], b: &[f32], plus: &[f32], out: &mut [f32],
+) {
+    const R: usize = 6;
+    assert!(c.is_multiple_of(NR) && (plus.is_empty() || plus.len() >= n * c));
+    assert!(x.len() >= m * c && out.len() >= n * c && w.len() >= m * n.next_multiple_of(MIX));
+    for from in (0..m).step_by(MIX_PART) {
+        let (len, last) = ((m - from).min(MIX_PART), from + MIX_PART >= m);
+        for row in (0..n).step_by(R) {
+            let w = &w[(row / MIX * m + from) * MIX + row % MIX..];
+            let rows = R.min(n - row);
+            for p in (0..c).step_by(NR) {
+                let x = &x[from * c + p..];
+                let mut acc = [[0f32; NR]; R];
+                if from > 0 {
+                    for (r, acc) in acc.iter_mut().enumerate().take(rows) {
+                        acc.copy_from_slice(&out[(row + r) * c + p..][..NR]);
+                    }
+                }
+                for (x, w) in x.chunks(c).zip(w.chunks(MIX)).take(len) {
+                    let (x, w): (&[f32; NR], &[f32; R]) = (x[..NR].try_into().unwrap(), w[..R].try_into().unwrap());
+                    for r in 0..R {
+                        for j in 0..NR {
+                            acc[r][j] = fma::<F>(x[j], w[r], acc[r][j]);
+                        }
+                    }
+                }
+                let (k, b): (&[f32; NR], &[f32; NR]) = (k[p..][..NR].try_into().unwrap(), b[p..][..NR].try_into().unwrap());
+                for (r, acc) in acc.iter().enumerate().take(rows) {
+                    let o: &mut [f32; NR] = (&mut out[(row + r) * c + p..][..NR]).try_into().unwrap();
+                    if !last {
+                        *o = *acc;
+                        continue;
+                    }
+                    for j in 0..NR {
+                        o[j] = fma::<F>(acc[j], k[j], b[j]).max(0.0);
+                    }
+                    if let Some(plus) = plus.get((row + r) * c + p..) {
+                        for (o, plus) in o.iter_mut().zip(plus) {
+                            *o += plus;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+multiversion!(mix_auto = mix_body(x: &[f32], c: usize, m: usize, w: &[f32], n: usize, k: &[f32], b: &[f32], plus: &[f32], out: &mut [f32])
+);
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f")]
+#[allow(clippy::too_many_arguments)]
+fn mix512(x: &[f32], c: usize, m: usize, w: &[f32], n: usize, k: &[f32], b: &[f32], plus: &[f32], out: &mut [f32]) {
+    use std::arch::x86_64::*;
+    assert!(c.is_multiple_of(NR) && (plus.is_empty() || plus.len() >= n * c));
+    assert!(x.len() >= m * c && out.len() >= n * c && w.len() >= m * n.next_multiple_of(MIX));
+    assert!(k.len() >= c && b.len() >= c);
+    let zero = _mm512_setzero_ps();
+    for from in (0..m).step_by(MIX_PART) {
+        let (len, last) = ((m - from).min(MIX_PART), from + MIX_PART >= m);
+        for row in (0..n).step_by(MIX) {
+            let rows = MIX.min(n - row);
+            for p in (0..c).step_by(NR) {
+                // SAFETY: every index is within the lengths checked above.
+                unsafe {
+                    let mut acc = [zero; MIX];
+                    if from > 0 {
+                        for (r, acc) in acc.iter_mut().enumerate().take(rows) {
+                            *acc = _mm512_loadu_ps(out.as_ptr().add((row + r) * c + p));
+                        }
+                    }
+                    let mut w = w.as_ptr().add(row * m + from * MIX);
+                    let mut x = x.as_ptr().add(from * c + p);
+                    for _ in 0..len {
+                        let v = _mm512_loadu_ps(x);
+                        for (r, acc) in acc.iter_mut().enumerate() {
+                            *acc = _mm512_fmadd_ps(_mm512_set1_ps(*w.add(r)), v, *acc);
+                        }
+                        w = w.add(MIX);
+                        x = x.wrapping_add(c);
+                    }
+                    let (k, b) = (_mm512_loadu_ps(k.as_ptr().add(p)), _mm512_loadu_ps(b.as_ptr().add(p)));
+                    for (r, acc) in acc.iter().enumerate().take(rows) {
+                        let o = out.as_mut_ptr().add((row + r) * c + p);
+                        let mut v = *acc;
+                        if last {
+                            v = _mm512_max_ps(_mm512_fmadd_ps(v, k, b), zero);
+                            if !plus.is_empty() {
+                                v = _mm512_add_ps(v, _mm512_loadu_ps(plus.as_ptr().add((row + r) * c + p)));
+                            }
+                        }
+                        _mm512_storeu_ps(o, v);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `out[n x c] = relu((w' * x) * k + b) + plus` for `x[m x c]` and an `m x n` matrix
+/// `w` made by [`pack_mix`]. `c` is a multiple of [`NR`]; `plus` may be empty.
+#[allow(clippy::too_many_arguments)]
+pub fn mix(x: &[f32], c: usize, m: usize, w: &[f32], n: usize, k: &[f32], b: &[f32], plus: &[f32], out: &mut [f32]) {
+    #[cfg(target_arch = "x86_64")]
+    if cpu_level() == 2 {
+        // SAFETY: AVX-512 was detected.
+        return unsafe { mix512(x, c, m, w, n, k, b, plus, out) };
+    }
+    mix_auto(x, c, m, w, n, k, b, plus, out)
+}
+
+// Winograd's way to do 3 x 3 filters: squares of 6 x 6 inputs are changed so that
+// 36 plain products give 4 x 4 outputs, where the direct way needs 144.
+
+/// Distance between the 36 parts of `tiles` squares; the gap keeps them from
+/// competing for the same places in the cache.
+pub fn square_stride(tiles: usize, c: usize) -> usize {
+    tiles * c + NR
+}
+
+/// What a 3 x 3 filter becomes for each of the 36 parts.
+pub fn square_weights(w: [[f32; 3]; 3]) -> [[f32; 6]; 6] {
+    let change = |[a, b, c]: [f64; 3]| {
+        let (d, e) = ((a + c) / -6.0, b / 6.0);
+        let (f, g) = (a / 24.0 + c / 6.0, b / 12.0);
+        [a / 4.0, d - e, d + e, f + g, f - g, c]
+    };
+    let half = w.map(|row| change(row.map(f64::from)));
+    let mut out = [[0.0; 6]; 6];
+    for v in 0..6 {
+        for (u, x) in change([half[0][v], half[1][v], half[2][v]]).into_iter().enumerate() {
+            out[u][v] = x as f32;
+        }
+    }
+    out
+}
+
+/// [`NR`] numbers at once. Compilers do not see through the steps below by
+/// themselves, so they are spelled out for each instruction set.
+trait Lane: Copy {
+    /// # Safety
+    /// `p` must be valid for [`NR`] numbers, and the CPU must know the instructions.
+    unsafe fn load(p: *const f32) -> Self;
+    /// # Safety
+    /// As for `load`.
+    unsafe fn store(self, p: *mut f32);
+    fn all(v: f32) -> Self;
+    fn plus(self, o: Self) -> Self;
+    fn minus(self, o: Self) -> Self;
+    /// `self * k + o`
+    fn times_plus(self, k: Self, o: Self) -> Self;
+    fn positive(self) -> Self;
+}
+
+impl Lane for [f32; NR] {
+    #[inline(always)]
+    unsafe fn load(p: *const f32) -> Self {
+        unsafe { p.cast::<Self>().read_unaligned() }
+    }
+    #[inline(always)]
+    unsafe fn store(self, p: *mut f32) {
+        unsafe { p.cast::<Self>().write_unaligned(self) }
+    }
+    #[inline(always)]
+    fn all(v: f32) -> Self {
+        [v; NR]
+    }
+    #[inline(always)]
+    fn plus(mut self, o: Self) -> Self {
+        (0..NR).for_each(|i| self[i] += o[i]);
+        self
+    }
+    #[inline(always)]
+    fn minus(mut self, o: Self) -> Self {
+        (0..NR).for_each(|i| self[i] -= o[i]);
+        self
+    }
+    #[inline(always)]
+    fn times_plus(mut self, k: Self, o: Self) -> Self {
+        (0..NR).for_each(|i| self[i] = fma::<{ cfg!(target_arch = "aarch64") }>(self[i], k[i], o[i]));
+        self
+    }
+    #[inline(always)]
+    fn positive(mut self) -> Self {
+        (0..NR).for_each(|i| self[i] = self[i].max(0.0));
+        self
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+mod x86 {
+    use super::Lane;
+    use std::arch::x86_64::*;
+
+    #[derive(Clone, Copy)]
+    pub struct Avx512(__m512);
+    #[derive(Clone, Copy)]
+    pub struct Avx2(__m256, __m256);
+
+    // SAFETY of both: only used in functions that run after the CPU was asked.
+    impl Lane for Avx512 {
+        #[inline(always)]
+        unsafe fn load(p: *const f32) -> Self {
+            unsafe { Avx512(_mm512_loadu_ps(p)) }
+        }
+        #[inline(always)]
+        unsafe fn store(self, p: *mut f32) {
+            unsafe { _mm512_storeu_ps(p, self.0) }
+        }
+        #[inline(always)]
+        fn all(v: f32) -> Self {
+            unsafe { Avx512(_mm512_set1_ps(v)) }
+        }
+        #[inline(always)]
+        fn plus(self, o: Self) -> Self {
+            unsafe { Avx512(_mm512_add_ps(self.0, o.0)) }
+        }
+        #[inline(always)]
+        fn minus(self, o: Self) -> Self {
+            unsafe { Avx512(_mm512_sub_ps(self.0, o.0)) }
+        }
+        #[inline(always)]
+        fn times_plus(self, k: Self, o: Self) -> Self {
+            unsafe { Avx512(_mm512_fmadd_ps(self.0, k.0, o.0)) }
+        }
+        #[inline(always)]
+        fn positive(self) -> Self {
+            unsafe { Avx512(_mm512_max_ps(self.0, _mm512_setzero_ps())) }
+        }
+    }
+
+    impl Lane for Avx2 {
+        #[inline(always)]
+        unsafe fn load(p: *const f32) -> Self {
+            unsafe { Avx2(_mm256_loadu_ps(p), _mm256_loadu_ps(p.add(8))) }
+        }
+        #[inline(always)]
+        unsafe fn store(self, p: *mut f32) {
+            unsafe {
+                _mm256_storeu_ps(p, self.0);
+                _mm256_storeu_ps(p.add(8), self.1);
+            }
+        }
+        #[inline(always)]
+        fn all(v: f32) -> Self {
+            unsafe { Avx2(_mm256_set1_ps(v), _mm256_set1_ps(v)) }
+        }
+        #[inline(always)]
+        fn plus(self, o: Self) -> Self {
+            unsafe { Avx2(_mm256_add_ps(self.0, o.0), _mm256_add_ps(self.1, o.1)) }
+        }
+        #[inline(always)]
+        fn minus(self, o: Self) -> Self {
+            unsafe { Avx2(_mm256_sub_ps(self.0, o.0), _mm256_sub_ps(self.1, o.1)) }
+        }
+        #[inline(always)]
+        fn times_plus(self, k: Self, o: Self) -> Self {
+            unsafe { Avx2(_mm256_fmadd_ps(self.0, k.0, o.0), _mm256_fmadd_ps(self.1, k.1, o.1)) }
+        }
+        #[inline(always)]
+        fn positive(self) -> Self {
+            unsafe {
+                let zero = _mm256_setzero_ps();
+                Avx2(_mm256_max_ps(self.0, zero), _mm256_max_ps(self.1, zero))
+            }
+        }
+    }
+}
+
+/// Defines `pub fn $name(args)` that runs `$body` with the widest [`Lane`].
+macro_rules! by_lane {
+    ($(#[$m:meta])* $name:ident = $body:ident ( $($a:ident : $t:ty),* )) => {
+        $(#[$m])*
+        pub fn $name($($a: $t),*) {
+            #[cfg(target_arch = "x86_64")]
+            {
+                #[target_feature(enable = "avx512f")]
+                unsafe fn v4($($a: $t),*) { $body::<x86::Avx512>($($a),*) }
+                #[target_feature(enable = "avx2,fma")]
+                unsafe fn v3($($a: $t),*) { $body::<x86::Avx2>($($a),*) }
+                // SAFETY: the required CPU features were detected.
+                match cpu_level() {
+                    2 => return unsafe { v4($($a),*) },
+                    1 => return unsafe { v3($($a),*) },
+                    _ => {}
+                }
+            }
+            $body::<[f32; NR]>($($a),*)
+        }
+    };
+}
+
+#[inline(always)]
+fn change<L: Lane>(x: [L; 6]) -> [L; 6] {
+    let (four, less_four, less_five) = (L::all(4.0), L::all(-4.0), L::all(-5.0));
+    let (a, b) = (x[2].times_plus(less_four, x[4]), x[1].times_plus(less_four, x[3]));
+    let (c, d) = (x[4].minus(x[2]), x[3].minus(x[1]));
+    let d = d.plus(d);
+    [
+        x[0].times_plus(four, x[2].times_plus(less_five, x[4])),
+        a.plus(b),
+        a.minus(b),
+        c.plus(d),
+        c.minus(d),
+        x[1].times_plus(four, x[3].times_plus(less_five, x[5])),
+    ]
+}
+
+#[inline(always)]
+fn change_back<L: Lane>(x: [L; 6]) -> [L; 4] {
+    let (a, b, c, d) = (x[1].plus(x[2]), x[1].minus(x[2]), x[3].plus(x[4]), x[3].minus(x[4]));
+    [
+        x[0].plus(a).plus(c),
+        d.times_plus(L::all(2.0), b),
+        c.times_plus(L::all(4.0), a),
+        d.times_plus(L::all(8.0), b).plus(x[5]),
+    ]
+}
+
+#[inline(always)]
+fn squares_in_body<L: Lane>(rows: &[&[f32]; 6], first: usize, tiles: usize, c: usize, t: &mut [f32], out: &mut [f32]) {
+    let gap = square_stride(tiles, c);
+    assert!(c.is_multiple_of(NR) && t.len() >= (4 * tiles + 2) * 6 * c && out.len() >= 36 * gap);
+    let none = [0f32; NR];
+    // SAFETY: every index is within the lengths checked above, or here for `rows`.
+    unsafe {
+        for i in 0..4 * tiles + 2 {
+            let bin = (4 * first + i).wrapping_sub(1);
+            let there = rows.map(|r| bin < r.len() / c);
+            for p in (0..c).step_by(NR) {
+                let mut x = [L::all(0.0); 6];
+                for d in 0..6 {
+                    x[d] = L::load(if there[d] { rows[d].as_ptr().add(bin * c + p) } else { none.as_ptr() });
+                }
+                for (u, v) in change(x).into_iter().enumerate() {
+                    v.store(t.as_mut_ptr().add((i * 6 + u) * c + p));
+                }
+            }
+        }
+        for i in 0..tiles {
+            for u in 0..6 {
+                for p in (0..c).step_by(NR) {
+                    let mut x = [L::all(0.0); 6];
+                    for (k, x) in x.iter_mut().enumerate() {
+                        *x = L::load(t.as_ptr().add(((4 * i + k) * 6 + u) * c + p));
+                    }
+                    for (v, x) in change(x).into_iter().enumerate() {
+                        x.store(out.as_mut_ptr().add((u * 6 + v) * gap + i * c + p));
+                    }
+                }
+            }
+        }
+    }
+}
+by_lane!(
+    /// Changes `tiles` squares, from bin `4 * first` on, of six neighbouring frames
+    /// (empty where there is none) into 36 parts of `tiles x c`. `t` is work space.
+    squares_in = squares_in_body(rows: &[&[f32]; 6], first: usize, tiles: usize, c: usize, t: &mut [f32], out: &mut [f32])
+);
+
+#[inline(always)]
+fn squares_out_body<L: Lane>(x: &[f32], tiles: usize, c: usize, bias: &[f32], out: &mut [&mut [f32]]) {
+    let gap = square_stride(tiles, c);
+    assert!(c.is_multiple_of(NR) && x.len() >= 36 * gap && bias.len() >= c);
+    assert!(out.iter().all(|o| o.len() >= 4 * tiles * c));
+    // SAFETY: every index is within the lengths checked above.
+    unsafe {
+        for i in 0..tiles {
+            for p in (0..c).step_by(NR) {
+                let mut half = [[L::all(0.0); 4]; 6];
+                for (u, half) in half.iter_mut().enumerate() {
+                    let mut y = [L::all(0.0); 6];
+                    for (v, y) in y.iter_mut().enumerate() {
+                        *y = L::load(x.as_ptr().add((u * 6 + v) * gap + i * c + p));
+                    }
+                    *half = change_back(y);
+                }
+                let bias = L::load(bias.as_ptr().add(p));
+                for b in 0..4 {
+                    let y = change_back([half[0][b], half[1][b], half[2][b], half[3][b], half[4][b], half[5][b]]);
+                    for (o, y) in out.iter_mut().zip(y) {
+                        y.plus(bias).positive().store(o.as_mut_ptr().add((4 * i + b) * c + p));
+                    }
+                }
+            }
+        }
+    }
+}
+by_lane!(
+    /// Turns 36 finished parts back into up to four frames: `relu(x + bias)`.
+    squares_out = squares_out_body(x: &[f32], tiles: usize, c: usize, bias: &[f32], out: &mut [&mut [f32]])
+);
 
 #[inline(always)]
 fn depthwise5_body<const F: bool, const MR: usize>(
@@ -354,6 +770,47 @@ multiversion!(
     scale_each = scale_each_body(x: &[f32], w: &[f32], out: &mut [f32])
 );
 
+#[inline(always)]
+fn fft_stages_body<const F: bool, const MR: usize>(x: &mut [Cpx], twiddle: &[Cpx]) {
+    let mut half = 1;
+    while half < x.len() {
+        let tw = &twiddle[half - 1..2 * half - 1];
+        for block in x.chunks_exact_mut(2 * half) {
+            let (a, b) = block.split_at_mut(half);
+            for ((a, b), w) in a.iter_mut().zip(b).zip(tw) {
+                let t = b.mul(*w);
+                *b = Cpx { re: a.re - t.re, im: a.im - t.im };
+                *a = Cpx { re: a.re + t.re, im: a.im + t.im };
+            }
+        }
+        half *= 2;
+    }
+}
+multiversion!(
+    /// All steps of a transform whose length is a power of two, after reordering.
+    fft_stages = fft_stages_body(x: &mut [Cpx], twiddle: &[Cpx])
+);
+
+#[inline(always)]
+fn fft_join_body<const F: bool, const MR: usize>(parts: &[Cpx], turn: &[Cpx], out: &mut [Cpx]) {
+    let (long, pieces) = (out.len(), turn.len() / out.len() + 1);
+    let n = long / pieces;
+    for (k, o) in out.chunks_exact_mut(n).enumerate() {
+        o.copy_from_slice(&parts[..n]);
+        for r in 1..pieces {
+            let w = &turn[(r - 1) * long + k * n..][..n];
+            for ((o, x), w) in o.iter_mut().zip(&parts[r * n..][..n]).zip(w) {
+                let v = x.mul(*w);
+                *o = Cpx { re: o.re + v.re, im: o.im + v.im };
+            }
+        }
+    }
+}
+multiversion!(
+    /// One long transform from the transforms of every `pieces`-th number.
+    fft_join = fft_join_body(parts: &[Cpx], turn: &[Cpx], out: &mut [Cpx])
+);
+
 /// e^x, accurate to about 2e-7 relative; branch-free so it vectorises.
 #[inline(always)]
 pub fn exp(x: f32) -> f32 {
@@ -409,6 +866,25 @@ mod tests {
             let x = i as f32 * 0.01;
             let (a, b) = (exp(x) as f64, (x as f64).exp());
             assert!(((a - b) / b).abs() < 5e-6, "exp({x}) = {a}, expected {b}");
+        }
+    }
+
+    #[test]
+    fn mix_matches_plain_loops() {
+        for (m, n, c) in [(5, 1, 16), (1030, 25, 48), (96, 12, 32)] {
+            let f = |i: usize| ((i * 7919 % 101) as f32 - 50.0) / 50.0;
+            let x: Vec<f32> = (0..m * c).map(f).collect();
+            let w = pack_mix(m, n, |r, col| f(r * n + col + 13));
+            let (k, b): (Vec<f32>, Vec<f32>) = (0..c).map(|i| (f(i) * 0.1, f(i + 5))).unzip();
+            let mut o = vec![1.0; n * c];
+            mix(&x, c, m, &w, n, &k, &b, &[], &mut o);
+            let want = |r: usize, j: usize| {
+                let s: f32 = (0..m).map(|i| x[i * c + j] * f(i * n + r + 13)).sum();
+                (s * k[j] + b[j]).max(0.0)
+            };
+            assert!((0..n * c).all(|i| (o[i] - want(i / c, i % c)).abs() < 1e-3));
+            mix(&x, c, m, &w, n, &k, &b, &vec![2.0; n * c], &mut o);
+            assert!((0..n * c).all(|i| (o[i] - 2.0 - want(i / c, i % c)).abs() < 1e-3));
         }
     }
 
