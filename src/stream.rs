@@ -23,6 +23,13 @@ const BEFORE: usize = 12 * voice::HOP;
 /// silence other sounds for little gain.
 const CHECK: f32 = 0.63;
 
+/// An earlier answer about the last 0.2 s it heard is not worth using.
+const UNSURE: usize = 16 * HOP;
+
+/// Useful amounts of future for the voice networks: each leaves up to a decibel
+/// less music than the next.
+pub const AHEAD: [usize; 3] = [155 * HOP, 86 * HOP, 43 * HOP];
+
 /// One stereo sample.
 pub type Frame = [f32; 2];
 
@@ -74,6 +81,13 @@ impl Config {
     /// For files, where delay does not matter: more context from the future.
     pub const fn files() -> Config {
         Config { lookahead: 43 * HOP, ahead: 190 * 440, ..Config::live() }
+    }
+
+    /// For when delay does not matter at all. The voice networks gain from hearing
+    /// far ahead, up to 1.8 s; for the one that finds music, 0.5 s is enough.
+    pub fn patient(self) -> Config {
+        let lookahead = if self.finds_music() { Self::files().lookahead } else { AHEAD[0] };
+        Config { lookahead, ..self }
     }
 
     /// Most new samples one step can take; 0 if the window is too short.
@@ -157,6 +171,8 @@ pub struct Remover {
     rest: Vec<Frame>,
     /// Last `window` input samples.
     hist: Vec<Frame>,
+    /// What the previous step made of the sound from the next `start` on.
+    earlier: Vec<Frame>,
     /// End of the previous step's output, to be crossfaded with the next.
     tail: Vec<Frame>,
     z: Vec<Cpx>,
@@ -186,6 +202,7 @@ impl Remover {
             voices: vec![[0.0; 2]; cfg.window],
             rest: vec![],
             hist: vec![[0.0; 2]; cfg.window],
+            earlier: vec![],
             tail: vec![[0.0; 2]; cfg.fade],
             z: vec![],
             spec: vec![],
@@ -217,6 +234,7 @@ impl Remover {
         if quiet || self.cfg.music >= 1.0 {
             self.buf.clear();
             self.buf.extend_from_slice(&self.hist[start..end]);
+            self.earlier.clear();
         } else {
             self.clean(start, end);
         }
@@ -245,10 +263,9 @@ impl Remover {
             self.find_voices(start);
         }
         if self.cfg.voices_only {
-            let left = self.cfg.music;
-            self.buf.clear();
-            let both = self.hist[start..end].iter().zip(&self.voices[start..end]);
-            self.buf.extend(both.map(|(x, v)| std::array::from_fn(|c| v[c] + left * (x[c] - v[c]))));
+            self.voices_new.clear();
+            self.voices_new.extend_from_slice(&self.voices[start..]);
+            self.finish(start, end, 0);
             return;
         }
         if self.cfg.finds_music() {
@@ -274,10 +291,25 @@ impl Remover {
             sounds.extract(&self.pool, &mut self.voice_work, x, &mut self.voices_two);
             self.agree(start - from, CHECK);
         }
+        self.finish(start, end, start - from);
+    }
+
+    /// Fills `buf` with the answer, which is in `voices_new` from sample `at` on.
+    /// With a long `lookahead` the previous step has already given one for the
+    /// same sound. It heard less of the future, but makes other mistakes, so the
+    /// average of both is better.
+    fn finish(&mut self, start: usize, end: usize, at: usize) {
+        let new = &self.voices_new[at..];
+        let sure = self.earlier.len().saturating_sub(UNSURE);
         let left = self.cfg.music;
         self.buf.clear();
-        let both = self.hist[start..end].iter().zip(&self.voices_new[start - from..]);
-        self.buf.extend(both.map(|(x, s)| std::array::from_fn(|c| s[c] + left * (x[c] - s[c]))));
+        self.buf.extend(self.hist[start..end].iter().zip(new).enumerate().map(|(i, (x, s))| {
+            let g = 0.5 * (sure.saturating_sub(i) as f32 / N as f32).min(1.0);
+            let s = if g > 0.0 { std::array::from_fn(|c| s[c] + g * (self.earlier[i][c] - s[c])) } else { *s };
+            std::array::from_fn(|c| s[c] + left * (x[c] - s[c]))
+        }));
+        self.earlier.clear();
+        self.earlier.extend_from_slice(&new[end - self.cfg.fade - start..]);
     }
 
     /// Where a network should start listening to be asked about `start`. These

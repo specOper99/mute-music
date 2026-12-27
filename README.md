@@ -44,7 +44,7 @@ Calls and games are not a good fit: they cannot wait a second.
 |---|---|
 | `--voices-only` | keep voices and nothing else: lets the least music through |
 | `--more-sounds` | keep more of the deep and quiet sounds that can go with the music, but let more music through |
-| `--delay 2` | longer delay: the models hear more of what follows, so less music is left; also leaves slower computers time for the full models |
+| `--delay 2` | longer delay: the models hear more of what follows, so less music is left; also leaves slower computers time for the full models. `--delay 4` gives the best sound |
 | `--keep-music 20` | leave 20 % of the music in |
 | `--small` | use one small model for everything: a sixth of the work, a little more music left |
 | `--remove-singing` | treat singing as music, so songs go mostly quiet |
@@ -87,7 +87,7 @@ standard input to standard output, with unchanged length and timing.
 For the cleanest result, use:
 
 ```bash
-mute-music live --voices-only --delay 2
+mute-music live --voices-only --delay 4
 ```
 
 Measured with live settings on 24 mixes of 10 seconds for each kind, with
@@ -100,6 +100,7 @@ and nobody speaks (0 is best):
 |---|---|---|---|---|
 | default | -20.8 dB | -18.7 dB | 2.4 dB | -37 dB |
 | default with `--delay 2` | -21.5 dB | -19.9 dB | 2.6 dB | -41 dB |
+| default with `--delay 4`, and files | -22.4 dB | -20.5 dB | 2.4 dB | -42 dB |
 | `--small` | -18.8 dB | -17.7 dB | 2.2 dB | -43 dB |
 | `--more-sounds` | -18.3 dB | -15.1 dB | 0.7 dB | -31 dB |
 | `--more-sounds --small` | -16.9 dB | -14.5 dB | 0.6 dB | -25 dB |
@@ -142,8 +143,8 @@ Share of the available time that live mode needs on one fast desktop processor
 | 4 | 49 % | 8 % | 79 % | 55 % | 33 % | 8 % |
 | 8 | 30 % | 5 % | 49 % | 34 % | 20 % | 5 % |
 
-Files take about a sixth of their playing time with 8 threads. Live mode uses
-350 to 450 MB of memory, about 125 MB with `--small`.
+Files take about a quarter of their playing time with 8 threads. Live mode uses
+350 to 530 MB of memory, about 125 MB with `--small`.
 
 Live mode measures the computer when it starts and picks the best models that
 fit the delay; if none fit, it makes the delay longer. On the processor above,

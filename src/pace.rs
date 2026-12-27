@@ -1,7 +1,7 @@
 //! Chooses step size and buffering for live use on this computer.
 
 use crate::Engine;
-use mute_music::stream::{Config, Frame, Remover, RATE};
+use mute_music::stream::{Config, Frame, Remover, AHEAD, RATE};
 use mute_music::voice::Size;
 use std::time::{Duration, Instant};
 
@@ -92,22 +92,26 @@ pub fn tune(engine: &Engine, cfg: Config, want: f32, fixed: bool) -> (Config, Pl
         windows.push(Config::live_light().window);
     }
     let mut all: Vec<Config> = sizes.iter().flat_map(|&size| windows.iter().map(move |&window| Config { size, window, ..cfg })).collect();
-    if !fixed && !cfg.finds_music() && want >= 1.2 {
-        // Hearing more of the future leaves about half a decibel less music.
-        let lookahead = cfg.lookahead.max(Config::files().lookahead);
-        all = all.into_iter().flat_map(|c| [Config { lookahead, ..c }, c]).collect();
+    if !fixed && !cfg.finds_music() {
+        // Hearing more of the future leaves less music. The rest of the delay
+        // must be at least 0.7 s, or it is not worth trying.
+        let far = AHEAD.into_iter().filter(|&n| n > cfg.lookahead && n as f32 / RATE as f32 + 0.7 <= want);
+        let far: Vec<usize> = far.chain([cfg.lookahead]).collect();
+        all = all.into_iter().flat_map(|c| far.iter().map(move |&lookahead| Config { lookahead, ..c })).collect();
     }
     if cfg.finds_music() && !cfg.remove_singing {
         all.push(Config { size: Size::Small, more_sounds: false, ..cfg });
     }
     let mut best = None;
-    for cfg in all {
-        let (p, cost) = fit(engine, &cfg, want);
-        if fits(&p, want) {
-            return (cfg, p, cost);
+    for c in all {
+        let (p, cost) = fit(engine, &c, want);
+        // Like hearing more of the past, this is not worth a busy computer.
+        let busy = c.lookahead > cfg.lookahead && cost / p.step as f32 * RATE as f32 > 0.5;
+        if fits(&p, want) && !busy {
+            return (c, p, cost);
         }
         if best.as_ref().is_none_or(|(_, b, _): &(Config, Plan, f32)| p.delay < b.delay) {
-            best = Some((cfg, p, cost));
+            best = Some((c, p, cost));
         }
     }
     // Nothing fits: take the closest, measured properly.

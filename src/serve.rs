@@ -326,7 +326,7 @@ impl Server {
             return Err(io::Error::other("upload interrupted"));
         }
         let job = Job {
-            name, dst: PathBuf::new(), src, cfg: Self::wish(r, self.files), state: State::Waiting, progress: 0.0,
+            name, dst: PathBuf::new(), src, cfg: Self::wish(r, self.files).patient(), state: State::Waiting, progress: 0.0,
             error: String::new(), video: false, cancel: Arc::default(), touched: Instant::now(),
         };
         self.jobs.lock().unwrap().insert(id.clone(), job);

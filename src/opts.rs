@@ -130,7 +130,11 @@ impl Opts {
         let base = if o.command == "live" { Config::live() } else { Config::files() };
         o.fixed = window.is_some();
         o.cfg.window = window.unwrap_or(base.window);
-        o.cfg.lookahead = lookahead.unwrap_or(base.lookahead);
+        o.cfg.lookahead = base.lookahead;
+        if o.command != "live" && !o.fixed {
+            o.cfg = o.cfg.patient();
+        }
+        o.cfg.lookahead = lookahead.unwrap_or(o.cfg.lookahead);
         if o.cfg.voices_only && o.cfg.remove_singing {
             return Err("use either --voices-only or --remove-singing".into());
         }
@@ -170,6 +174,8 @@ mod tests {
         assert_eq!(live.cfg.lookahead, Config::live().lookahead);
         assert!((1..=8).contains(&live.threads));
         assert!(!live.cfg.finds_music());
+        assert!(o.cfg.lookahead > Config::files().lookahead, "files can wait");
+        assert_eq!(parse("clean --more-sounds a.mp3").unwrap().cfg.lookahead, Config::files().lookahead);
         assert!(parse("live --more-sounds").unwrap().cfg.finds_music());
         assert!(!parse("live --less-music").unwrap().cfg.finds_music(), "the old name of the default");
     }
