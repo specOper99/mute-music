@@ -20,7 +20,7 @@ h1{font-size:clamp(2.3rem,5.4vw,4.1rem)}.words h1{max-width:9.2em;margin-inline:
 p{margin:.6rem 0 0;max-width:62ch}a{color:inherit}
 .band{padding:clamp(3rem,7vw,6rem) max(5vw,18px)}.in{max-width:1160px;margin:auto}
 :focus-visible{outline:3px solid var(--dawn);outline-offset:3px}
-.hero{position:relative;isolation:isolate;overflow:hidden;min-height:min(100svh,900px);display:flex;flex-direction:column;background:linear-gradient(#06302e,#0d534d 38%,#4f8a7d 62%,#e9a98c 86%,#ffc9a6)}
+.hero{position:relative;isolation:isolate;overflow:hidden;min-height:clamp(700px,100svh,1180px);display:flex;flex-direction:column;background:linear-gradient(#06302e,#0d534d 38%,#4f8a7d 62%,#e9a98c 86%,#ffc9a6)}
 .hero>svg.sky{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
 nav{display:flex;gap:1rem;align-items:center;padding:1.1rem max(5vw,18px)}nav img{width:34px;height:34px;display:block}.name{font-size:1.3rem;margin-inline-end:auto}
 nav a,nav button{font:inherit;color:inherit;background:none;border:0;text-decoration:none;padding:.5rem .3rem;min-height:44px;cursor:pointer;display:inline-flex;align-items:center}nav a:hover,nav button:hover{text-decoration:underline}
@@ -29,25 +29,30 @@ nav a,nav button{font:inherit;color:inherit;background:none;border:0;text-decora
 .go{display:flex;gap:.8rem;justify-content:center;flex-wrap:wrap;margin-top:1.5rem}
 .btn{display:inline-flex;align-items:center;min-height:48px;padding:.5rem 1.4rem;border-radius:99px;font-weight:600;text-decoration:none;border:2px solid var(--sand)}
 .btn.main{background:var(--sand);color:var(--deep)}.btn:hover{background:var(--dawn);border-color:var(--dawn);color:var(--deep)}
-.stage{margin:auto auto 0;width:100%;max-width:1160px;padding:1.5rem max(5vw,18px) 2rem;text-align:center}
-.stage svg{width:100%;height:clamp(110px,20vh,190px);display:block}
-.noise path{transition:opacity 1.3s,transform 1.3s;transform-origin:50% 50%}.calm .noise path{opacity:0;transform:scaleY(.05)}
-.voice{transition:stroke 1s,stroke-width 1s}.calm .voice{stroke:#fff;stroke-width:5}
+.stage{position:relative;margin:auto auto 0;width:100%;padding:1rem max(5vw,18px) 1.6rem;text-align:center}
+#line{height:clamp(150px,27vh,250px)}#air{position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}
+.said{display:grid;margin:.7rem auto 0;color:var(--soft);font-size:1rem}.said span{grid-area:1/1;transition:opacity .5s .5s}.said .b,.calm .said .a{opacity:0;transition-delay:0s}.calm .said .b{opacity:1;transition-delay:.5s}
+.night,.lamps{opacity:0;transition:opacity 2.4s}.calm .night{opacity:1}.calm .lamps{opacity:1}.glow{transition:opacity 2.4s}.calm .glow{opacity:.55}
 #sw{font:600 1.05rem/1.3 "IBM Plex Sans Arabic",system-ui,sans-serif;display:inline-flex;gap:.8rem;align-items:center;min-height:54px;padding:.5rem 1.5rem;border-radius:99px;border:0;background:var(--deep);color:var(--sand);cursor:pointer}
 #sw i{width:46px;height:26px;border-radius:99px;background:#ffffff3d;position:relative;transition:background .3s}#sw i::after{content:"";position:absolute;top:3px;inset-inline-start:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:inset-inline-start .3s}
-.calm #sw i{background:#2dc7b0}.calm #sw i::after{inset-inline-start:23px}
-.verse{background:var(--sand);color:var(--deep);text-align:center;position:relative}
+#sw:hover{background:#0a3f3b}.calm #sw i{background:#2dc7b0}.calm #sw i::after{inset-inline-start:23px}
+.verse{background:radial-gradient(circle at 50% 40%,#fff7ec,var(--sand) 70%);color:var(--deep);text-align:center;position:relative;isolation:isolate;overflow:hidden}
+.verse .orn{position:absolute;z-index:-1;width:min(560px,90vw);left:50%;top:50%;translate:-50% -50%;color:#0f766e;opacity:.13}
+.ruling{font:500 clamp(1.25rem,2.3vw,1.65rem)/1.5 "Reem Kufi","IBM Plex Sans Arabic",sans-serif;color:var(--dawn);word-spacing:.12em;margin-top:1.4rem;max-width:34em}
+.part{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:.9rem 1.2rem;align-items:center;margin-top:2.4rem;font-weight:600}.part svg{width:100%;height:46px;display:block}.part em{font-style:normal;color:var(--soft);font-weight:400}.part .no{color:var(--dawn)}[dir=rtl] .part svg{scale:-1 1}
+.shot{justify-self:center;width:min(100%,430px);border-radius:22px;overflow:hidden;border:1px solid #ffffff2e;box-shadow:0 34px 70px -26px #001a18,0 4px 14px #001a1855;background:#101514}.shot img{display:block;width:100%;height:auto}
 .verse q,.verse p{quotes:none;display:block;margin:auto}.verse q{font:400 clamp(1.7rem,4.2vw,3rem)/2 Amiri,serif;max-width:26ch;max-width:min(100%,24em)}
 .verse p{margin-top:1rem;color:#2f5a54}
 .three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(1.5rem,4vw,3.5rem);margin-top:2.4rem}.three p{color:var(--soft)}
 .three svg{width:64px;height:64px;color:var(--dawn);margin-bottom:.7rem}
 .two{display:grid;grid-template-columns:1fr 1.1fr;gap:clamp(2rem,6vw,5rem);align-items:center}
-.green{background:var(--mid)}ul{margin:1.2rem 0 0;padding:0;list-style:none}li{padding:.75rem 0;border-top:1px solid var(--line)}li b{display:block}li span{color:var(--soft)}
-.row b{font-weight:600}.row{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,2fr) auto;gap:.4rem 1.5rem;align-items:center;padding:1rem 0;border-top:1px solid var(--line)}.row span{color:var(--soft)}.row div{display:flex;gap:.6rem;flex-wrap:wrap}
+.green{background:var(--mid)}ul{margin:1.2rem 0 0;padding:0;list-style:none}li{padding:.75rem 0;border-top:1px solid var(--line)}.four{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:clamp(2rem,5vw,4.5rem)}li b{display:block;font-size:1.1rem}li span{color:var(--soft)}
+.row b{font-weight:600}.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,3fr) 11.5rem;gap:.4rem 1.5rem;align-items:center;padding:1rem 0;border-top:1px solid var(--line)}.row span{color:var(--soft)}.row div{display:flex;justify-content:flex-end;gap:.6rem;flex-wrap:wrap}
 .row .btn{min-height:44px;padding:.3rem 1.1rem;border-width:1px}
 code{font:.95em ui-monospace,monospace;background:#0000003d;padding:.15em .45em;border-radius:6px;white-space:nowrap;direction:ltr;unicode-bidi:isolate}
 footer{color:var(--soft);font-size:.95rem}
-@media(max-width:760px){.three,.two,.row{grid-template-columns:minmax(0,1fr)}nav{gap:.6rem}nav .wide,.moon{display:none}}
+@media(max-width:760px){.three,.two,.row,.four{grid-template-columns:minmax(0,1fr)}nav{gap:.6rem}nav .wide,.moon{display:none}.row div{justify-content:flex-start}}
+@media(max-height:760px){.words p:not(.basmala){font-size:1.05rem}#line{height:130px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
 </style>
 <body>
@@ -55,16 +60,24 @@ footer{color:var(--soft);font-size:.95rem}
 <svg class="sky" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
 <defs>
 <pattern id="star" width="96" height="96" patternUnits="userSpaceOnUse"><g fill="none" stroke="#fff" stroke-opacity=".07" stroke-width="1.5"><path d="M24 24h48v48H24z"/><path d="M48 14l34 34-34 34-34-34z"/><path d="M48 0v14M48 82v14M0 48h14M82 48h14"/></g></pattern>
+<radialGradient id="sun" cx=".5" cy="1" r=".62"><stop stop-color="#ffd9b0" stop-opacity=".95"/><stop offset=".45" stop-color="#ffb596" stop-opacity=".45"/><stop offset="1" stop-color="#ffb596" stop-opacity="0"/></radialGradient>
+<linearGradient id="dark" x2="0" y2="1"><stop stop-color="#04211f"/><stop offset=".6" stop-color="#083c38" stop-opacity=".85"/><stop offset="1" stop-color="#0d534d" stop-opacity=".25"/></linearGradient>
+<linearGradient id="near" x2="0" y2="1"><stop stop-color="#17655c"/><stop offset="1" stop-color="#0b4a45"/></linearGradient>
 <linearGradient id="fade" x2="0" y2="1"><stop stop-color="#fff"/><stop offset=".62" stop-color="#fff" stop-opacity="0"/></linearGradient><mask id="m"><path fill="url(#fade)" d="M0 0h1440v900H0z"/></mask>
 </defs>
+<ellipse class="glow" cx="720" cy="800" rx="900" ry="430" fill="url(#sun)"/>
+<path class="night" fill="url(#dark)" d="M0 0h1440v900H0z"/>
 <path fill="url(#star)" mask="url(#m)" d="M0 0h1440v900H0z"/>
 <path class="moon" transform="translate(500 48) scale(.62)" fill="#fbeee0" d="M1218 128a62 62 0 1 0 46 104 72 72 0 0 1-46-104z"/>
-<g fill="#fff"><circle cx="1345" cy="170" r="3.5"/><circle cx="180" cy="190" r="2.5"/><circle cx="330" cy="110" r="2"/><circle cx="1090" cy="90" r="2"/><circle cx="90" cy="360" r="2"/></g>
-<path fill="#3d7d72" fill-opacity=".55" d="M0 690q180-60 330-20t330-10 360 10 420-30v260H0z"/>
-<g fill="#146058"><path d="M118 900V520h-8v-14h8v-90q0-14 14-30l6-26 6 26q14 16 14 30v90h8v14h-8v380z"/><path d="M1282 900V520h-8v-14h8v-90q0-14 14-30l6-26 6 26q14 16 14 30v90h8v14h-8v380z"/>
-<path d="M150 900V730h110v-40q0-70 85-112 85 42 85 112v40h580v-40q0-70 85-112 85 42 85 112v40h110v170z"/></g>
-<path fill="#0b4a45" d="M0 900v-92h1440v92z"/>
+<path fill="#4d8b7e" fill-opacity=".6" d="M0 668q160-52 300-20t290-22 330 14 520-34v294H0z"/>
+<g fill="#2f7568" fill-opacity=".85"><path d="M560 760v-58h18v-60q0-8 9-18l4-18 4 18q9 10 9 18v60h52v-14q0-46 64-78 64 32 64 78v14h52v-60q0-8 9-18l4-18 4 18q9 10 9 18v60h18v58z"/></g>
+<g fill="url(#near)"><path d="M112 900V612h-10v-13h10V500h-8v-12h8v-62q0-14 15-32l7-34 7 34q15 18 15 32v62h8v12h-8v99h10v13h-10v288z"/><path d="M1284 900V612h-10v-13h10V500h-8v-12h8v-62q0-14 15-32l7-34 7 34q15 18 15 32v62h8v12h-8v99h10v13h-10v288z"/>
+<path d="M156 900V742h64v-26q0-18 16-30 16 12 16 30v26h28v-34q-8-10-8-26 0-52 88-104 88 52 88 104 0 16-8 26v34h28v-26q0-18 16-30 16 12 16 30v26h500v-26q0-18 16-30 16 12 16 30v26h28v-34q-8-10-8-26 0-52 88-104 88 52 88 104 0 16-8 26v34h28v-26q0-18 16-30 16 12 16 30v26h48v158z"/></g>
+<g fill="none" stroke="#17655c" stroke-width="3.5"><path d="M360 578v-20M1140 578v-20"/><path d="M365 536a11 11 0 1 0 2 17 13 13 0 0 1-2-17zM1145 536a11 11 0 1 0 2 17 13 13 0 0 1-2-17z" fill="#17655c" stroke="none"/></g>
+<g class="lamps" fill="#ffd9a0"><path d="M126 470v-20q0-8 8-14 8 6 8 14v20zM1298 470v-20q0-8 8-14 8 6 8 14v20zM318 800v-30q0-12 12-20 12 8 12 20v30zM354 800v-30q0-12 12-20 12 8 12 20v30zM390 800v-30q0-12 12-20 12 8 12 20v30zM1098 800v-30q0-12 12-20 12 8 12 20v30zM1134 800v-30q0-12 12-20 12 8 12 20v30zM1170 800v-30q0-12 12-20 12 8 12 20v30z"/><path d="M712 742v-16q0-7 8-12 8 5 8 12v16z" fill-opacity=".8"/></g>
+<path fill="#0b4a45" d="M0 900v-78q360-22 720-22t720 22v78z"/>
 </svg>
+<canvas id="air" aria-hidden="true"></canvas>
 <nav><img src="icon.svg" alt=""><span class="name" data-ar="كتم الموسيقى">Mute Music</span><a class="wide" href="#how" data-ar="كيف يعمل">How it works</a><a class="wide" href="#get" data-ar="التنزيل">Download</a><a href="https://github.com/specOper99/mute-music">GitHub</a><button id="lang" lang="ar">العربية</button></nav>
 <div class="words">
 <p class="basmala" lang="ar" dir="rtl">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</p>
@@ -73,16 +86,18 @@ footer{color:var(--soft);font-size:.95rem}
 <div class="go"><a class="btn main" href="#get" data-ar="نزّله مجانًا">Download it free</a><a class="btn" href="#how" data-ar="كيف يعمل">See how it works</a></div>
 </div>
 <div class="stage">
-<svg viewBox="0 0 1160 190" preserveAspectRatio="none" aria-hidden="true"><g class="noise" fill="none" stroke-width="3" vector-effect="non-scaling-stroke" id="noise"></g><path class="voice" id="voice" fill="none" stroke="#fbeee0" stroke-width="3.5" stroke-linecap="round"/></svg>
+<div id="line"></div>
 <button id="sw" role="switch" aria-checked="false"><i></i><span data-ar="اكتم الموسيقى">Mute the music</span></button>
+<p class="said" aria-hidden="true"><span class="a" data-ar="هكذا يصل إليك">This is how it arrives</span><span class="b" data-ar="وهكذا يبلغ سمعك">This is how it reaches your ears</span></p>
 </div>
 </header>
 <main>
-<section class="band verse"><div class="in"><q lang="ar" dir="rtl">﴿ الَّذِينَ يَسْتَمِعُونَ الْقَوْلَ فَيَتَّبِعُونَ أَحْسَنَهُ ۚ أُولَٰئِكَ الَّذِينَ هَدَاهُمُ اللَّهُ ۖ وَأُولَٰئِكَ هُمْ أُولُو الْأَلْبَابِ ﴾</q>
+<section class="band verse"><svg class="orn" viewBox="-100 -100 200 200" fill="none" stroke="currentColor" stroke-width="1.1" aria-hidden="true"><path transform="rotate(0)" d="M-62-62H62V62H-62z"/><path transform="rotate(45)" d="M-62-62H62V62H-62z"/><path transform="rotate(22.5)" d="M-41-41H41V41H-41z"/><path transform="rotate(67.5)" d="M-41-41H41V41H-41z"/><circle r="97"/><circle r="26"/></svg><div class="in"><q lang="ar" dir="rtl">﴿ الَّذِينَ يَسْتَمِعُونَ الْقَوْلَ فَيَتَّبِعُونَ أَحْسَنَهُ ۚ أُولَٰئِكَ الَّذِينَ هَدَاهُمُ اللَّهُ ۖ وَأُولَٰئِكَ هُمْ أُولُو الْأَلْبَابِ ﴾</q>
 <p data-ar="سورة الزمر، الآية ١٨">Those who listen to the word and follow the best of it: they are the ones God has guided, and they are the people of understanding. (The meaning of Quran 39:18)</p></div></section>
 
 <section class="band"><div class="in"><h2 data-ar="أمانة السمع، بضغطة واحدة">Your hearing is a trust. Guard it with one press.</h2>
 <p data-ar="كم من علم نافع يأتي ومعه ما لا تريد سماعه. لا داعي لأن تترك الدرس من أجل ذلك.">So much good knowledge arrives with a sound you never asked for. You no longer have to give up the one to be spared the other.</p>
+<p class="ruling" data-ar="ترك الموسيقى حكم شرعي، لا مسألة ذوق. وهذا البرنامج عون لك على الالتزام به.">Leaving music is a ruling of our religion, not a matter of taste. Mute Music is here to help you live by it.</p>
 <div class="three">
 <div><svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 12h48v32H8zM24 54h16M32 44v10M22 26v4M29 21v14M36 24v8M43 26v4"/></svg><h3 data-ar="كل ما يشغّله حاسوبك">Everything your computer plays</h3><p data-ar="اضغط مرة، فتصفو المحاضرات والأخبار والأفلام الوثائقية وأنت تشاهدها. على لينكس الآن.">Press once, and lectures, news and documentaries are cleaned while you watch. On Linux today.</p></div>
 <div><svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 6h24l12 12v40H14zM38 6v12h12M25 32v8M32 27v18M39 32v8"/></svg><h3 data-ar="ملفاتك ومقاطعك">Your recordings and videos</h3><p data-ar="أفلت ملفًا في النافذة فيعود إليك بلا موسيقى، والصورة كما هي، والأصل لا يُمس.">Drop a file into the window and it comes back without the music. The picture stays as it was, and the original is never touched.</p></div>
@@ -90,14 +105,19 @@ footer{color:var(--soft);font-size:.95rem}
 </div></div></section>
 
 <section class="band green" id="how"><div class="in two"><div><h2 data-ar="يصغي، ثم يميّز">It listens, then it tells them apart</h2>
-<p data-ar="شبكات صغيرة تعلّمت صوت الإنسان تلتقط كل صوت بشري، منطوقًا كان أو مناديًا. وأخرى تلتقط سائر الأصوات: الخطى والمطر والأبواب والناس. وما بقي فهو الموسيقى، فيُترك.">Small networks that have learned the human voice pick out every one of them, spoken or shouted. Another finds the rest of the world: footsteps, rain, doors, people. What remains is the music, and it is left behind.</p>
+<p data-ar="شبكات صغيرة تعلّمت صوت الإنسان تلتقط كل صوت بشري، منطوقًا كان أو مناديًا. وأخرى تلتقط سائر الأصوات. وما بقي فهو الموسيقى، فيُترك.">Small networks that have learned the human voice pick out every one of them, spoken or shouted. Another finds the rest of the world. What remains is the music, and it is left behind.</p>
+<div class="part"><span data-ar="كل صوت بشري">Every voice</span><svg viewBox="0 0 600 46" preserveAspectRatio="none" aria-hidden="true"><path stroke="#fbeee0" stroke-width="4.5" stroke-linecap="round" d="M6 17.5V28.5M17 16.2V29.8M28 19.4V26.6M39 8.7V37.3M50 5.6V40.4M61 17.6V28.4M72 18.2V27.8M83 17.2V28.8M94 21.0V25.0M105 21.0V25.0M116 21.0V25.0M127 21.0V25.0M138 21.0V25.0M149 21.0V25.0M160 21.0V25.0M171 21.0V25.0M182 20.7V25.3M193 18.2V27.8M204 8.4V37.6M215 11.4V34.6M226 19.3V26.7M237 11.0V35.0M248 9.9V36.1M259 19.1V26.9M270 21.0V25.0M281 21.0V25.0M292 21.0V25.0M303 21.0V25.0M314 21.0V25.0M325 21.0V25.0M336 21.0V25.0M347 21.0V25.0M358 21.0V25.0M369 15.7V30.3M380 18.3V27.7M391 16.7V29.3M402 4.9V41.1M413 9.9V36.1M424 19.6V26.4M435 16.6V29.4M446 19.3V26.7M457 21.0V25.0M468 21.0V25.0M479 21.0V25.0M490 21.0V25.0M501 21.0V25.0M512 21.0V25.0M523 21.0V25.0M534 21.0V25.0M545 20.6V25.4M556 14.6V31.4M567 7.2V38.8M578 15.8V30.2M589 17.5V28.5"/></svg><em data-ar="يبقى">stays</em>
+<span data-ar="المطر والخطى">Rain, footsteps</span><svg viewBox="0 0 600 46" preserveAspectRatio="none" aria-hidden="true"><g fill="#7fd1c1"><circle cx="4" cy="6" r="1.6"/><circle cx="101" cy="25" r="2.5"/><circle cx="198" cy="10" r="3.4"/><circle cx="295" cy="29" r="1.6"/><circle cx="392" cy="14" r="2.5"/><circle cx="489" cy="33" r="3.4"/><circle cx="586" cy="18" r="1.6"/><circle cx="91" cy="37" r="2.5"/><circle cx="188" cy="22" r="3.4"/><circle cx="285" cy="7" r="1.6"/><circle cx="382" cy="26" r="2.5"/><circle cx="479" cy="11" r="3.4"/><circle cx="576" cy="30" r="1.6"/><circle cx="81" cy="15" r="2.5"/><circle cx="178" cy="34" r="3.4"/><circle cx="275" cy="19" r="1.6"/><circle cx="372" cy="38" r="2.5"/><circle cx="469" cy="23" r="3.4"/><circle cx="566" cy="8" r="1.6"/><circle cx="71" cy="27" r="2.5"/><circle cx="168" cy="12" r="3.4"/><circle cx="265" cy="31" r="1.6"/><circle cx="362" cy="16" r="2.5"/><circle cx="459" cy="35" r="3.4"/><circle cx="556" cy="20" r="1.6"/><circle cx="61" cy="39" r="2.5"/><circle cx="158" cy="24" r="3.4"/><circle cx="255" cy="9" r="1.6"/><circle cx="352" cy="28" r="2.5"/><circle cx="449" cy="13" r="3.4"/><circle cx="546" cy="32" r="1.6"/><circle cx="51" cy="17" r="2.5"/><circle cx="148" cy="36" r="3.4"/><circle cx="245" cy="21" r="1.6"/></g></svg><em data-ar="يبقى">stay</em>
+<span class="no" data-ar="الموسيقى">Music</span><svg viewBox="0 0 600 46" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="go" gradientUnits="userSpaceOnUse" x2="600"><stop stop-color="#ffb596"/><stop offset=".7" stop-color="#ffb596" stop-opacity="0"/></linearGradient></defs><g fill="none" stroke="url(#go)" stroke-width="2"><path d="M0 23.0L5 23.2L11 23.7L16 24.5L22 25.5L27 26.5L33 27.5L38 28.3L44 28.7L49 28.7L55 28.2L60 27.2L65 25.7L71 23.7L76 21.3L82 18.8L87 16.2L93 13.9L98 11.9L104 10.4L109 9.6L115 9.6L120 10.4L125 12.0L131 14.4L136 17.4L142 20.8L147 24.6L153 28.3L158 31.9L164 35.0L169 37.5L175 39.2L180 39.9L185 39.7L191 38.5L196 36.5L202 33.6L207 30.2L213 26.4L218 22.5L224 18.7L229 15.3L235 12.4L240 10.2L245 8.8L251 8.4L256 8.7L262 9.9L267 11.8L273 14.2L278 16.9L284 19.8L289 22.6L295 25.1L300 27.3L305 28.9L311 30.0L316 30.5L322 30.4L327 29.8L333 28.9L338 27.7L344 26.4L349 25.1L355 24.1L360 23.3L365 22.8L371 22.7L376 22.9L382 23.5L387 24.3L393 25.1L398 26.0L404 26.7L409 27.0L415 27.1L420 26.6L425 25.7L431 24.3L436 22.5L442 20.5L447 18.2L453 16.0L458 14.0L464 12.4L469 11.2L475 10.8L480 11.1L485 12.1L491 13.9L496 16.4L502 19.4L507 22.9L513 26.5L518 30.0L524 33.3L529 36.1L535 38.2L540 39.4L545 39.7L551 39.1L556 37.5L562 35.0L567 31.9L573 28.3L578 24.3L584 20.4L589 16.6L595 13.3L600 10.6"/><path d="M0 35.0L5 37.2L11 38.0L16 37.3L22 35.0L27 31.4L33 26.7L38 21.6L44 16.5L49 11.9L55 8.4L60 6.4L65 6.1L71 7.5L76 10.5L82 14.7L87 19.8L93 25.1L98 30.1L104 34.2L109 37.1L115 38.5L120 38.3L125 36.5L131 33.5L136 29.5L142 25.1L147 20.8L153 17.0L158 14.0L164 12.3L169 11.7L175 12.4L180 14.1L185 16.5L191 19.3L196 22.1L202 24.5L207 26.4L213 27.6L218 28.0L224 27.6L229 26.8L235 25.7L240 24.6L245 23.6L251 23.1L256 23.0L262 23.4L267 24.1L273 25.1L278 26.0L284 26.6L289 26.7L295 26.2L300 25.0L305 23.2L311 20.9L316 18.4L322 16.0L327 14.1L333 13.0L338 12.9L344 13.9L349 16.1L355 19.2L360 23.1L365 27.3L371 31.3L376 34.7L382 37.1L387 38.0L393 37.5L398 35.3L404 31.9L409 27.3L415 22.2L420 17.0L425 12.4L431 8.8L436 6.6L442 6.0L447 7.3L453 10.1L458 14.2L464 19.2L469 24.5L475 29.5L480 33.8L485 36.9L491 38.5L496 38.4L502 36.8L507 33.9L513 30.0L518 25.6L524 21.3L529 17.4L535 14.3L540 12.4L545 11.7L551 12.3L556 13.9L562 16.2L567 19.0L573 21.8L578 24.3L584 26.2L589 27.5L595 27.9L600 27.7"/><path d="M0 37.1L5 33.2L11 27.9L16 22.2L22 16.8L27 12.8L33 10.6L38 10.6L44 12.5L49 15.8L55 20.0L60 24.2L65 27.7L71 30.1L76 31.0L82 30.5L87 28.8L93 26.6L98 24.2L104 22.2L109 20.9L115 20.4L120 20.6L125 21.4L131 22.3L136 23.0L142 23.1L147 22.7L153 21.7L158 20.4L164 19.3L169 18.7L175 18.9L180 20.1L185 22.3L191 25.1L196 28.2L202 30.8L207 32.4L213 32.5L218 31.0L224 27.9L229 23.6L235 18.8L240 14.2L245 10.8L251 9.2L256 9.8L262 12.6L267 17.3L273 23.1L278 29.2L284 34.6L289 38.2L295 39.4L300 38.0L305 34.2L311 28.5L316 21.9L322 15.3L327 10.0L333 6.8L338 6.2L344 8.2L349 12.6L355 18.5L360 25.0L365 31.1L371 35.6L376 38.0L382 38.0L387 35.6L393 31.3L398 26.0L404 20.5L409 15.8L415 12.6L420 11.2L425 11.8L431 14.1L436 17.6L442 21.5L447 25.2L453 28.0L458 29.6L464 29.9L469 29.0L475 27.3L480 25.3L485 23.4L491 22.0L496 21.4L502 21.5L507 22.1L513 22.8L518 23.4L524 23.6L529 23.1L535 22.0L540 20.5L545 19.0L551 17.9L556 17.6L562 18.3L567 20.3L573 23.1L578 26.5L584 29.8L589 32.3L595 33.6L600 33.1"/><path d="M0 23.3L5 22.5L11 22.4L16 22.9L22 23.7L27 24.1L33 23.8L38 22.7L44 21.0L49 19.1L55 17.8L60 17.6L65 19.0L71 21.8L76 25.5L82 29.3L87 32.0L93 32.8L98 31.3L104 27.5L109 22.2L115 16.5L120 11.9L125 9.7L131 10.4L136 14.2L142 20.4L147 27.5L153 33.9L158 38.0L164 38.7L169 35.8L175 29.9L180 22.2L185 14.5L191 8.7L196 6.1L202 7.4L207 12.3L213 19.6L218 27.7L224 34.6L229 38.8L235 39.3L240 36.1L245 30.0L251 22.5L256 15.4L262 10.3L267 8.3L273 9.7L278 14.0L284 20.1L289 26.4L295 31.5L300 34.3L305 34.3L311 31.8L316 27.6L322 22.9L327 18.8L333 16.1L338 15.4L344 16.5L349 18.9L355 21.7L360 24.1L365 25.7L371 26.0L376 25.5L382 24.4L387 23.4L393 23.0L398 23.3L404 24.1L409 25.1L415 25.7L420 25.5L425 24.1L431 21.9L436 19.2L442 16.9L447 15.7L453 16.3L458 18.8L464 22.7L469 27.4L475 31.5L480 34.0L485 34.1L491 31.5L496 26.5L502 20.3L507 14.3L513 9.9L518 8.4L524 10.3L529 15.3L535 22.3L540 29.7L545 35.9L551 39.2L556 38.8L562 34.8L567 28.0L573 19.9L578 12.5L584 7.5L589 6.1L595 8.5L600 14.2"/></g></svg><em class="no" data-ar="تُترك">leaves</em></div>
 <p data-ar="يحتاج إلى سماع لحظة قبل أن يحكم، فيصل الصوت متأخرًا نحو ثانية، وتؤخر المشغلات التي تدعم ذلك صورتها لتطابقه.">It needs to hear a moment before it can judge, so sound arrives about a second late. Players that support it shift the picture to match.</p></div>
-<ul><li><b data-ar="كل شيء يبقى عندك">Everything stays with you</b><span data-ar="لا حساب ولا إعلانات ولا إنترنت. ما تسمعه لا يغادر حاسوبك.">No account, no advertising, no internet needed. What you listen to never leaves your computer.</span></li>
-<li><b data-ar="خفيف على الجهاز">Light on the machine</b><span data-ar="برنامج واحد بحجم ٣٣ ميغابايت تقريبًا، ولا يحتاج بطاقة رسوم. وللأجهزة القوية خيار أقوى.">One program of about 33 MB, with no graphics card needed. Strong computers can choose a stronger model.</span></li>
+<div class="shot"><img id="shot" src="app-en.webp" width="960" height="1125" alt="The Mute Music window: a large round switch that is on, with the settings below it"></div></div></section>
+
+<section class="band"><div class="in"><h2 data-ar="مأمون على سمعك وبيتك">Safe with your hearing and your home</h2><ul class="four"><li><b data-ar="كل شيء يبقى عندك">Everything stays with you</b><span data-ar="لا حساب ولا إعلانات ولا إنترنت. ما تسمعه لا يغادر حاسوبك.">No account, no advertising, no internet needed. What you listen to never leaves your computer.</span></li>
+<li><b data-ar="خفيف على الجهاز">Light on the machine</b><span data-ar="برنامج واحد بحجم ٣٣ ميغابايت تقريبًا (وأكبر على ماك)، ولا يحتاج بطاقة رسوم. وللأجهزة القوية خيار أقوى.">One program of about 33 MB (larger on a Mac), with no graphics card needed. Strong computers can choose a stronger model.</span></li>
 <li><b data-ar="يبقى قريبًا منك">Always within reach</b><span data-ar="أغلق النافذة ويبقى يعمل، وأيقونته في شريط المهام.">Close the window and it keeps working, with its icon in your taskbar.</span></li>
 <li><b data-ar="مجاني ومفتوح">Free and open</b><span data-ar="اقرأ شفرته، وحسّنه، وشاركه مع من ينتفع به.">Read the code, improve it, and pass it on to someone it may benefit.</span></li></ul></div></section>
 
-<section class="band" id="get"><div class="in"><h2 data-ar="خذه، فهو لك">Take it. It is yours.</h2>
+<section class="band green" id="get"><div class="in"><h2 data-ar="خذه، فهو لك">Take it. It is yours.</h2>
 <p data-ar="فك الضغط عن الملف وافتح البرنامج. ولتنقية الملفات ثبّت ffmpeg أيضًا.">Unpack the file and open the program. To clean files, install ffmpeg as well.</p>
 <div style="margin-top:2rem">
 <div class="row"><b>Linux</b><span data-ar="كل ما يشغّله الحاسوب، والملفات، وألسنة المتصفح. شغّل: ">Everything the computer plays, files and browser tabs. Run: <code>./mute-music app</code></span><div><a class="btn" href="https://github.com/specOper99/mute-music/releases/latest/download/mute-music-linux-x64.tar.gz">PC</a><a class="btn" href="https://github.com/specOper99/mute-music/releases/latest/download/mute-music-linux-arm64.tar.gz">ARM</a></div></div>
@@ -105,9 +125,9 @@ footer{color:var(--soft);font-size:.95rem}
 <div class="row"><b>macOS</b><span data-ar="الملفات وألسنة المتصفح. التطبيق غير موقّع: بعد أول محاولة اسمح به من إعدادات النظام، الخصوصية والأمان.">Files and browser tabs. The app is not signed: after the first try, allow it in System Settings, Privacy &amp; Security.</span><div><a class="btn" href="https://github.com/specOper99/mute-music/releases/latest/download/mute-music-macos.tar.gz">Mac</a></div></div>
 </div>
 <h3 style="margin-top:2.6rem" data-ar="ولنكن صادقين معك">And, to be honest with you</h3>
-<p data-ar="ليس كاملًا. قد يبقى أثر من آلة عالية تحت الصوت، وقد يُظن صوت عميق موسيقى. والغناء صوت بشري فيبقى، إلا إذا اخترت إزالته. وعلى ويندوز وماك لا ينقّي بعدُ كل ما يشغّله الجهاز. وهو أداة تعينك، لا فتوى.">It is not perfect. A trace of a loud instrument can remain under a voice, and a deep rumble may be mistaken for music. Singing is a voice, so it stays unless you ask for it to go. On Windows and macOS it cannot yet clean everything the computer plays. It is a tool to help you, not a religious ruling.</p></div></section>
+<p data-ar="ليس كاملًا. قد يبقى أثر من آلة عالية تحت الصوت، وقد يُظن صوت عميق موسيقى. والغناء صوت بشري فيبقى، إلا إذا اخترت إزالته. وعلى ويندوز وماك لا ينقّي بعدُ كل ما يشغّله الجهاز.">It is not perfect. A trace of a loud instrument can remain under a voice, and a deep rumble may be mistaken for music. Singing is a voice, so it stays unless you ask for it to go. On Windows and macOS it cannot yet clean everything the computer plays.</p></div></section>
 
-<section class="band verse"><div class="in"><q lang="ar" dir="rtl">﴿ إِنَّ السَّمْعَ وَالْبَصَرَ وَالْفُؤَادَ كُلُّ أُولَٰئِكَ كَانَ عَنْهُ مَسْئُولًا ﴾</q>
+<section class="band verse"><svg class="orn" viewBox="-100 -100 200 200" fill="none" stroke="currentColor" stroke-width="1.1" aria-hidden="true"><path transform="rotate(0)" d="M-62-62H62V62H-62z"/><path transform="rotate(45)" d="M-62-62H62V62H-62z"/><path transform="rotate(22.5)" d="M-41-41H41V41H-41z"/><path transform="rotate(67.5)" d="M-41-41H41V41H-41z"/><circle r="97"/><circle r="26"/></svg><div class="in"><q lang="ar" dir="rtl">﴿ إِنَّ السَّمْعَ وَالْبَصَرَ وَالْفُؤَادَ كُلُّ أُولَٰئِكَ كَانَ عَنْهُ مَسْئُولًا ﴾</q>
 <p data-ar="سورة الإسراء، من الآية ٣٦">The hearing, the sight and the heart: each of these will be asked about. (The meaning of Quran 17:36, in part)</p>
 <p style="margin-top:1.8rem" data-ar="نسأل الله أن ينفع به، وأن يجعله خالصًا لوجهه.">May God make it a benefit to all who use it.</p></div></section>
 </main>
@@ -115,12 +135,80 @@ footer{color:var(--soft);font-size:.95rem}
 <p><a href="https://github.com/specOper99/mute-music" data-ar="الشفرة والأسئلة على GitHub">Code and questions on GitHub</a></p></div></footer>
 <script>
 {
-const $ = id => document.getElementById(id), wave = (f, n = 290) => "M" + Array.from({length: n + 1}, (_, i) => (i * 1160 / n).toFixed(1) + " " + f(i / n).toFixed(1)).join("L");
-// The voice: words with pauses between them. Around it, the tangle.
-$("voice").setAttribute("d", wave(x => 95 + 46 * Math.sin(x * 150) * Math.max(0, Math.sin(x * 22)) ** .7 * (.45 + .55 * Math.sin(x * 9 + 1) ** 2)));
-$("noise").innerHTML = ["#ffb596", "#ff8f6e", "#ffd9bd", "#e8735a", "#ffc3a0", "#f59a7c"].map((c, k) =>
-  `<path stroke="${c}" stroke-opacity=".75" d="${wave(x => 95 + (50 + 7 * k) * Math.sin(x * (31 + 13 * k) + k * 1.7) * Math.sin(x * (5 + k) + k) * .95)}"/>`).join("");
-$("sw").onclick = () => $("sw").setAttribute("aria-checked", $("hero").classList.toggle("calm"));
+const $ = id => document.getElementById(id);
+const hero = $("hero"), air = $("air"), g = air.getContext("2d"), still = matchMedia("(prefers-reduced-motion:reduce)");
+let seed = 11; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+const smooth = v => (v = Math.min(1, Math.max(0, v)), v * v * (3 - 2 * v)), {sin, PI, min, max} = Math;
+// The music: strands that drift through one another.
+const TINT = ["255,181,150", "255,143,110", "255,217,189", "232,115,90"];
+const strands = Array.from({length: 24}, (_, i) => ({c: i % 4, a: .4 + .75 * rnd(), f: 1.1 + 2.6 * rnd(), f2: 3 + 5 * rnd(), h: 7 * rnd(), h2: 7 * rnd(), v: .25 + .5 * rnd(), v2: .3 + .7 * rnd(), w: .8 + 1.5 * rnd()}));
+// Dust that the strands become. It rises and stays in the sky as stars.
+const dust = Array.from({length: 230}, (_, i) => ({s: strands[i % 24], x: .04 + .92 * rnd(), late: .28 * rnd(), sx: rnd(), sy: .02 + .56 * rnd() ** 1.25, r: .7 + 1.3 * rnd() ** 3, bend: rnd() - .5, h: 7 * rnd()}));
+let W = 0, H = 0, mid = 0, A = 0, p = 0, goal = 0, t = 3, last = 0, frame = 0, seen = true;
+const y = (s, x) => max(0, sin(PI * x)) ** .7 * A * s.a * (.62 * sin(x * s.f * 2 * PI + s.h + t * s.v) + .38 * sin(x * s.f2 * 2 * PI + s.h2 - t * s.v2));
+// How far the quiet has come at x. It passes over the page in reading direction.
+const gone = (x, late = 0) => smooth((p * 1.8 - (document.documentElement.dir == "rtl" ? 1 - x : x) - late) / .5);
+function draw() {
+  g.clearRect(0, 0, W, H);
+  if (p < 1) {
+    const paint = TINT.map(c => {
+      const q = g.createLinearGradient(0, 0, W, 0);
+      for (let i = 0; i <= 16; i++) q.addColorStop(i / 16, `rgba(${c},${max(0, .62 * min(1, 5 * sin(PI * i / 16)) * (1 - gone(i / 16))).toFixed(3)})`);
+      return q;
+    });
+    const n = min(150, W / 7 | 0);
+    for (const s of strands) {
+      g.beginPath(); g.strokeStyle = paint[s.c]; g.lineWidth = s.w;
+      for (let i = 0; i <= n; i++) { const x = i / n, q = gone(x); g.lineTo(x * W, mid + y(s, x) * (1 - .5 * q) - 46 * q); }
+      g.stroke();
+    }
+  }
+  // The voice: rounded bars, as in the icon of the program. Words, with breath between them.
+  const wide = min(W * .84, 1000), gap = W < 600 ? 8 : 11, n = wide / gap | 0, from = (W - n * gap) / 2;
+  for (const [more, light] of [[9, .1], [4, .13], [0, 1]]) {
+    if (more && p == 0) continue;
+    g.beginPath();
+    for (let i = 0; i <= n; i++) {
+      const u = i / n, word = max(0, .25 + sin(i * .31 - t * 1.5) + .5 * sin(i * .071 + t * .6)) / 1.3, beat = .5 + .3 * sin(i * 1.9 + t * 3.1) + .2 * sin(i * .83 - t * 4.3);
+      const q = gone((from + i * gap) / W), h = 5 + max(0, min(1, 6 * sin(PI * u))) * word * beat * A * (.62 + .42 * q), b = gap * .42 + more * q;
+      g.roundRect(from + i * gap - b / 2, mid - h / 2 - more * q / 2, b, h + more * q, b / 2);
+    }
+    g.fillStyle = more ? `rgba(255,226,196,${light * p})` : `rgba(255,250,243,${.8 + .2 * p})`; g.fill();
+  }
+  if (p > 0) for (const d of dust) {
+    const e = gone(d.x, d.late); if (!e) continue;
+    const bow = sin(PI * e), from = y(d.s, d.x), up = smooth(e), X = (d.x + (d.X - d.x) * up + d.bend * .16 * bow) * W, Y = mid + from + (d.Y * H - mid - from) * up;
+    g.fillStyle = `rgba(255,${190 + 60 * e | 0},${160 + 80 * e | 0},${(bow * .55 + e * (.5 + .3 * sin(t * 1.3 + d.h))).toFixed(3)})`;
+    g.beginPath(); g.arc(X, Y, d.r * (1 + .7 * bow), 0, 7); g.fill();
+  }
+}
+function step(now) {
+  frame = 0;
+  const dt = max(0, min(.4, (now - last) / 1000)); last = now; t += dt;
+  p = goal > p ? min(goal, p + dt / 2.8) : max(goal, p - dt / 1.8);
+  draw(); wake();
+}
+// Rests while nobody can see it.
+const wake = () => { if (!frame && seen && !still.matches) frame = requestAnimationFrame(step); };
+function size() {
+  const k = min(2, devicePixelRatio || 1), box = hero.getBoundingClientRect(), line = $("line").getBoundingClientRect();
+  W = box.width; H = box.height; mid = line.top - box.top + line.height * .52; A = line.height * .5;
+  // No star may settle on the words, where it could pass for a dot of a letter.
+  const words = [...hero.querySelectorAll("nav > *, .words > *")].map(e => e.getBoundingClientRect()).filter(b => b.width);
+  for (const d of dust) for (let i = 0; i < 40; i++) {
+    d.X = (d.sx + i * .381966) % 1; d.Y = i ? (d.sy + i * .0457) % .58 : d.sy;
+    const X = d.X * W + box.left, Y = d.Y * H + box.top;
+    if (!words.some(b => X > b.left - 12 && X < b.right + 12 && Y > b.top - 6 && Y < b.bottom + 6)) break;
+  }
+  air.width = W * k; air.height = H * k; g.setTransform(k, 0, 0, k, 0, 0); draw();
+}
+new ResizeObserver(size).observe(hero); document.fonts?.ready.then(size);
+new IntersectionObserver(([e]) => { seen = e.isIntersecting; last = performance.now(); wake(); }).observe(hero);
+still.addEventListener("change", () => { p = goal; draw(); wake(); });
+$("sw").onclick = () => {
+  const on = hero.classList.toggle("calm"); $("sw").setAttribute("aria-checked", on); goal = +on;
+  if (still.matches) { p = goal; draw(); }
+};
 const all = [...document.querySelectorAll("[data-ar]")].map(e => [e, e.innerHTML, e.dataset.ar]);
 const speak = to => {
   const ar = to == "ar", h = document.documentElement; h.lang = to; h.dir = ar ? "rtl" : "ltr";
@@ -128,6 +216,8 @@ const speak = to => {
     if (!ar) { e.innerHTML = en; continue; }
     const code = e.querySelector("code"); e.textContent = text; if (code) e.append(code);
   }
+  $("shot").src = `app-${to}.webp`; $("shot").alt = ar ? "نافذة كتم الموسيقى: مفتاح دائري كبير يعمل، وتحته الإعدادات" : "The Mute Music window: a large round switch that is on, with the settings below it";
+  size();
   $("lang").textContent = ar ? "English" : "العربية"; $("lang").lang = ar ? "en" : "ar";
 };
 let lang = new URLSearchParams(location.search).get("lang") || (navigator.language.startsWith("ar") ? "ar" : "en");

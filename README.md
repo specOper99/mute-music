@@ -30,7 +30,7 @@ for voices only.
 * **Private**: no account, no advertising, no internet connection. Nothing you
   play leaves your computer.
 
-It is one program of about 33 MB with the models inside. It needs no graphics
+It is one program of about 33 MB (larger on a Mac) with the models inside. It needs no graphics
 card.
 
 | | Files | A browser tab, in Chrome or Edge | Everything the computer plays | App with taskbar icon |
@@ -324,7 +324,8 @@ With thanks to [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocal
 by Anjok07 and aufr33, to Kimberley Jensen, to KUIELab, and to the authors of TIGER,
 whose work this program stands on.
 
-Mute Music is a tool to help you, not a religious ruling.
+Leaving music is a ruling of our religion, not a matter of taste. Mute Music is here
+to help you live by it.
 
 ## بالعربية
 
@@ -344,7 +345,9 @@ Mute Music is a tool to help you, not a religious ruling.
 نزّله من [صفحة الإصدارات](https://github.com/specOper99/mute-music/releases/latest)، وفك
 الضغط، ثم افتح البرنامج. ولتنقية الملفات ثبّت ffmpeg أيضًا.
 
-ليس البرنامج كاملًا: قد يبقى أثر من آلة عالية تحت الصوت. وهو أداة تعينك، لا فتوى.
+ليس البرنامج كاملًا: قد يبقى أثر من آلة عالية تحت الصوت.
+
+ترك الموسيقى حكم شرعي، لا مسألة ذوق، وهذا البرنامج عون لك على الالتزام به.
 نسأل الله أن ينفع به.
 
 </div>
