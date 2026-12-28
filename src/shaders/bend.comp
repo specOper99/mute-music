@@ -1,0 +1,26 @@
+// a = bend(a + bias) in place; or, with ADD, a += b.
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Job { Half a, b; uint rows, cols, a_row, b_row; } job;
+float erf(float x) {
+    float t = 1.0 / (1.0 + 0.3275911 * abs(x));
+    float p = ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t;
+    return sign(x) * (1.0 - p * exp(-x * x));
+}
+void main() {
+    uint r = gl_WorkGroupID.x, c = gl_WorkGroupID.y * 64 + gl_LocalInvocationID.x;
+    if (c >= job.cols) return;
+    uint at = r * job.a_row + c;
+    float v = float(job.a.at[at]);
+#ifdef ADD
+    v += float(job.b.at[r * job.b_row + c]);
+#else
+    v += float(job.b.at[c]);
+#endif
+#ifdef GELU
+    v *= 0.5 + 0.5 * erf(v * 0.70710678);
+#endif
+#ifdef TANH
+    v = tanh(clamp(v, -20.0, 20.0));
+#endif
+    job.a.at[at] = float16_t(v);
+}

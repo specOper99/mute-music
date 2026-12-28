@@ -9,8 +9,10 @@ use crate::fft::{Cpx, Fft, N};
 use crate::net::{Net, Work, BINS, PASSES};
 use crate::pool::Pool;
 use crate::singing::Gate;
+use crate::strong::{self, Strong};
 use crate::voice::{self, Size, Voice};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 pub const RATE: usize = 44100;
 const HOP: usize = 512;
@@ -34,6 +36,9 @@ const UNSURE: usize = 16 * HOP;
 /// Useful amounts of future for the voice networks: each leaves up to a decibel
 /// less music than the next.
 pub const AHEAD: [usize; 3] = [155 * HOP, 86 * HOP, 43 * HOP];
+
+/// Seconds to wait for the graphics chip when nobody is listening.
+const PATIENT: f32 = 20.0;
 
 fn size(v: Cpx) -> f32 {
     v.re * v.re + v.im * v.im
@@ -59,6 +64,12 @@ pub struct Config {
     pub size: Size,
     /// Keep nothing but voices: no footsteps, doors or applause.
     pub voices_only: bool,
+    /// With `voices_only`: let the strong model find the voices, on the graphics
+    /// chip. If it fails, the networks of `size` take over.
+    pub strong: bool,
+    /// Seconds to wait for the strong model. If it takes longer, the networks of
+    /// `size` do the step.
+    pub patience: f32,
     /// Take the music out with the older network, which finds the music instead
     /// of the sounds. It loses fewer deep or quiet sounds, but lets more music
     /// through and needs more work. Without this, `Small` is one network that
@@ -79,7 +90,7 @@ impl Default for Config {
 impl Config {
     /// For listening live: little delay.
     pub const fn live() -> Config {
-        Config { window: 344 * HOP, lookahead: 8 * HOP, fade: 2 * HOP, passes: PASSES, music: 0.0, size: Size::Full, voices_only: false, more_sounds: false, remove_singing: false, ahead: 0 }
+        Config { window: 344 * HOP, lookahead: 8 * HOP, fade: 2 * HOP, passes: PASSES, music: 0.0, size: Size::Full, voices_only: false, strong: false, patience: PATIENT, more_sounds: false, remove_singing: false, ahead: 0 }
     }
 
     /// The same with a quarter less work, for slower computers.
@@ -95,7 +106,13 @@ impl Config {
     /// For when delay does not matter at all. The voice networks gain from hearing
     /// far ahead, up to 1.8 s; for the one that finds music, 0.5 s is enough.
     pub fn patient(self) -> Config {
-        let lookahead = if self.finds_music() { Self::files().lookahead } else { AHEAD[0] };
+        let lookahead = if self.finds_music() {
+            Self::files().lookahead
+        } else if self.strong {
+            AHEAD[1]
+        } else {
+            AHEAD[0]
+        };
         Config { lookahead, ..self }
     }
 
@@ -126,8 +143,13 @@ impl Config {
         if self.finds_music() {
             return vec![];
         }
-        let most = (self.window / voice::HOP + 1) / voice::GRAIN;
         let before = if rich { 2 * BEFORE } else { BEFORE };
+        if self.strong {
+            // Always hears the same length, so there is only one block.
+            let step = strong::WINDOW.min(self.window).checked_sub(before + self.delay());
+            return step.map(|s| (1, s)).into_iter().collect();
+        }
+        let most = (self.window / voice::HOP + 1) / voice::GRAIN;
         let step = |n: usize| ((n * voice::GRAIN - 1) * voice::HOP).checked_sub(before + self.delay());
         (1..=most).filter_map(|n| step(n).map(|s| (n, s))).collect()
     }
@@ -153,6 +175,7 @@ pub struct Nets {
     small: OnceLock<Voice>,
     full: OnceLock<Voice>,
     sounds: OnceLock<Voice>,
+    strong: OnceLock<Mutex<Strong>>,
 }
 
 impl Nets {
@@ -162,6 +185,11 @@ impl Nets {
             Size::Full => &self.full,
         }
         .get_or_init(|| Voice::new(size))
+    }
+
+    /// Makes the strong model available, for [`Config::strong`].
+    pub fn set_strong(&self, model: Strong) {
+        let _ = self.strong.set(Mutex::new(model));
     }
 }
 
@@ -336,6 +364,31 @@ impl Remover {
     /// than the other one, so it gets a shorter window.
     fn find_voices(&mut self, start: usize) {
         let w = self.cfg.window;
+        if self.cfg.strong {
+            let from = w - strong::WINDOW;
+            let found = match self.nets.strong.get() {
+                Some(s) => {
+                    let end = Instant::now() + Duration::from_secs_f32(self.cfg.patience);
+                    // Someone else may be using it.
+                    let mut model = s.try_lock();
+                    while model.is_err() && Instant::now() < end {
+                        std::thread::sleep(Duration::from_millis(1));
+                        model = s.try_lock();
+                    }
+                    model.map_or(Ok(false), |mut m| m.extract(&self.pool, &self.hist[from..], end, &mut self.voices_new))
+                }
+                None => Err("the strong model is not loaded".into()),
+            };
+            match found {
+                Ok(true) => {
+                    self.voices[start..].copy_from_slice(&self.voices_new[start - from..]);
+                    return;
+                }
+                Ok(false) if self.cfg.patience < PATIENT => {}
+                Ok(false) => self.lose_strong("the graphics chip does not answer"),
+                Err(e) => self.lose_strong(&e),
+            }
+        }
         let from = self.context(start);
         let x = &self.hist[from..];
         self.nets.voice(self.cfg.size).extract(&self.pool, &mut self.voice_work, x, &mut self.voices_new);
@@ -346,6 +399,11 @@ impl Remover {
         }
         let new = &self.voices_new[from..];
         self.voices[w - new.len()..].copy_from_slice(new);
+    }
+
+    fn lose_strong(&mut self, why: &str) {
+        eprintln!("Continuing without the strong model: {why}.");
+        self.cfg.strong = false;
     }
 
     /// Keeps the quieter of `voices_new` and `voices_two` at every moment and
@@ -634,6 +692,17 @@ mod tests {
             assert_eq!(out.len() - before, n);
         }
         assert!(out.iter().flatten().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn goes_on_without_the_strong_model() {
+        let usual = Config { voices_only: true, size: Size::Small, ..Config::live() };
+        let x: Vec<Frame> = (0..RATE / 2).map(|i| [(i as f32 * 0.03).sin() * 0.3; 2]).collect();
+        let (mut a, mut b) = (remover(usual), remover(Config { strong: true, ..usual }));
+        let (mut y, mut z) = (vec![], vec![]);
+        a.step(&x, &mut y);
+        b.step(&x, &mut z);
+        assert!(!b.cfg.strong && y == z);
     }
 
     #[test]

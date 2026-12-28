@@ -1,0 +1,73 @@
+// c = a b, for `batch` pairs of matrices of rows x inner and inner x cols, stored
+// by rows. All sizes are multiples of 16; `a` may have fewer rows than that.
+// Groups next to each other share rows of `a`, so that these stay in the cache.
+#ifdef MATRIX
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#endif
+#ifdef MATRIX
+// Set to the size of a subgroup, which does one part of the work.
+layout(local_size_x_id = 0) in;
+#else
+layout(local_size_x = 64) in;
+#endif
+layout(push_constant) uniform Job {
+    Half a, b, c;
+    uint rows, cols, inner;
+    uint a_row, b_row, c_row;
+    uint a_next, b_next, c_next;
+} job;
+
+#ifdef MATRIX
+const uint L = 16, R = 4, S = 4;
+#define SUM coopmat<ACC, gl_ScopeSubgroup, L, L, gl_MatrixUseAccumulator>
+void main() {
+    uint row = gl_WorkGroupID.y * L * R, col = gl_WorkGroupID.x * L * S, z = gl_WorkGroupID.z;
+    uint a0 = z * job.a_next + row * job.a_row, b0 = z * job.b_next + col, c0 = z * job.c_next + row * job.c_row + col;
+    uint nr = min(R, (job.rows - row + L - 1) / L), ns = min(S, (job.cols - col) / L);
+    SUM sum[R][S];
+    [[unroll]] for (uint r = 0; r < R; r++) [[unroll]] for (uint s = 0; s < S; s++) sum[r][s] = SUM(0.0);
+    for (uint k = 0; k < job.inner; k += L) {
+        coopmat<float16_t, gl_ScopeSubgroup, L, L, gl_MatrixUseB> b[S];
+        [[unroll]] for (uint s = 0; s < S; s++)
+            if (s < ns) coopMatLoad(b[s], job.b.at, b0 + k * job.b_row + s * L, job.b_row, gl_CooperativeMatrixLayoutRowMajor);
+        [[unroll]] for (uint r = 0; r < R; r++)
+            if (r < nr) {
+                coopmat<float16_t, gl_ScopeSubgroup, L, L, gl_MatrixUseA> a;
+                coopMatLoad(a, job.a.at, a0 + r * L * job.a_row + k, job.a_row, gl_CooperativeMatrixLayoutRowMajor);
+                [[unroll]] for (uint s = 0; s < S; s++) sum[r][s] = coopMatMulAdd(a, b[s], sum[r][s]);
+            }
+    }
+    [[unroll]] for (uint r = 0; r < R; r++) [[unroll]] for (uint s = 0; s < S; s++)
+        if (r < nr && s < ns)
+            coopMatStore(coopmat<float16_t, gl_ScopeSubgroup, L, L, gl_MatrixUseAccumulator>(sum[r][s]), job.c.at, c0 + r * L * job.c_row + s * L, job.c_row, gl_CooperativeMatrixLayoutRowMajor);
+}
+#else
+// Each invocation makes 4 x 4 numbers of a tile of 32 x 32.
+shared f16vec4 as[32][4], bs[16][8];
+void main() {
+    uint row = gl_WorkGroupID.y * 32, col = gl_WorkGroupID.x * 32, z = gl_WorkGroupID.z, me = gl_LocalInvocationIndex;
+    uint a0 = z * job.a_next + row * job.a_row, b0 = z * job.b_next + col, c0 = z * job.c_next + row * job.c_row + col;
+    uint nr = min(32, job.rows - row), nc = min(32, job.cols - col), y = me / 8 * 4, x = me % 8;
+    mat4 sum = mat4(0.0);
+    for (uint k = 0; k < job.inner; k += 16) {
+        [[unroll]] for (uint i = 0; i < 2; i++) {
+            uint t = me + i * 64, r = t / 4, q = t % 4, p = a0 + r * job.a_row + k + q * 4;
+            as[r][q] = r < nr ? f16vec4(job.a.at[p], job.a.at[p + 1], job.a.at[p + 2], job.a.at[p + 3]) : f16vec4(0.0);
+            r = t / 8; q = t % 8; p = b0 + (k + r) * job.b_row + q * 4;
+            bs[r][q] = q * 4 < nc ? f16vec4(job.b.at[p], job.b.at[p + 1], job.b.at[p + 2], job.b.at[p + 3]) : f16vec4(0.0);
+        }
+        barrier();
+        [[unroll]] for (uint q = 0; q < 4; q++) {
+            vec4 b0_ = vec4(bs[q * 4][x]), b1 = vec4(bs[q * 4 + 1][x]), b2 = vec4(bs[q * 4 + 2][x]), b3 = vec4(bs[q * 4 + 3][x]);
+            [[unroll]] for (uint r = 0; r < 4; r++) {
+                vec4 a = vec4(as[y + r][q]);
+                sum[r] = fma(a.wwww, b3, fma(a.zzzz, b2, fma(a.yyyy, b1, fma(a.xxxx, b0_, sum[r]))));
+            }
+        }
+        barrier();
+    }
+    [[unroll]] for (uint r = 0; r < 4; r++)
+        if (y + r < nr && x * 4 < nc) [[unroll]] for (uint i = 0; i < 4; i++) job.c.at[c0 + (y + r) * job.c_row + x * 4 + i] = float16_t(sum[r][i]);
+}
+#endif

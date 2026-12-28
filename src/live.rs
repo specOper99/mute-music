@@ -149,13 +149,16 @@ pub fn run(o: &Opts) -> Res<()> {
     if speakers == NAME {
         return Err("live mode is already running (its device is the default output)".into());
     }
-    let engine = Engine::new(o.threads);
+    let engine = Engine::open(o)?;
     let mut cfg = o.cfg;
     if !o.fixed && o.delay >= 1.75 && cfg.remove_singing {
         // There is time to hear more of what follows, which improves quality.
         cfg.lookahead = Config::files().lookahead;
     }
     let (cfg, p, cost) = tune(&engine, cfg, o.delay, o.fixed);
+    if o.cfg.strong && !cfg.strong {
+        eprintln!("The graphics chip is too slow or too busy for the strong model at this delay; using the usual voice models.");
+    }
     let mut r = engine.remover(cfg);
     let secs = |n: usize| n as f32 / RATE as f32;
     if cost > 1.8 {

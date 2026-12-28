@@ -1,0 +1,11 @@
+// The opposite of heads.comp for the answers o, each head times its gate.
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Job {
+    Half o, gate, b;
+    uint sequences, places, wide, sequence_step, place_step;
+} job;
+void main() {
+    uint s = gl_WorkGroupID.x, p = gl_WorkGroupID.y, h = gl_WorkGroupID.z, j = gl_LocalInvocationID.x, row = s * job.sequence_step + p * job.place_step;
+    float g = 1.0 / (1.0 + exp(-float(job.gate.at[row * 16 + h])));
+    job.b.at[row * 512 + h * 64 + j] = float16_t(float(job.o.at[((s * 8 + h) * job.wide + p) * 64 + j]) * g);
+}

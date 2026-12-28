@@ -1,0 +1,21 @@
+// Takes questions, keys and values apart, for each sequence and each of 8 heads:
+// q and v by places x 64, k as 64 x places. Turns q and k by their place (the
+// table has cos and sin for each place and pair). q is divided by 8 = sqrt(64).
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Job {
+    Half a, turn, q, k, v;
+    uint sequences, places, wide;     // `wide`: places, rounded up to 16
+    uint sequence_step, place_step;   // rows of a between them
+} job;
+void main() {
+    uint s = gl_WorkGroupID.x, p = gl_WorkGroupID.y, h = gl_WorkGroupID.z * 2 + gl_LocalInvocationID.x / 32, j = gl_LocalInvocationID.x % 32;
+    uint from = (s * job.sequence_step + p * job.place_step) * 1536 + h * 64 + 2 * j, to = (s * 8 + h) * 64 * job.wide;
+    float c = float(job.turn.at[(p * 32 + j) * 2]), d = float(job.turn.at[(p * 32 + j) * 2 + 1]);
+    vec2 q = vec2(job.a.at[from], job.a.at[from + 1]), k = vec2(job.a.at[from + 512], job.a.at[from + 513]);
+    job.q.at[to + p * 64 + 2 * j] = float16_t((q.x * c - q.y * d) * 0.125);
+    job.q.at[to + p * 64 + 2 * j + 1] = float16_t((q.y * c + q.x * d) * 0.125);
+    job.k.at[to + 2 * j * job.wide + p] = float16_t(k.x * c - k.y * d);
+    job.k.at[to + (2 * j + 1) * job.wide + p] = float16_t(k.y * c + k.x * d);
+    job.v.at[to + p * 64 + 2 * j] = job.a.at[from + 1024];
+    job.v.at[to + p * 64 + 2 * j + 1] = job.a.at[from + 1025];
+}

@@ -73,6 +73,14 @@ impl<'a> Weights<'a> {
         self.0.is_empty()
     }
 
+    /// The numbers of a tensor that is stored in half precision, as they are.
+    pub(crate) fn take_half(&mut self, name: &str) -> impl Iterator<Item = u16> + 'a {
+        match self.0.remove(name) {
+            Some((_, Numbers::Half(b))) => b.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])),
+            _ => panic!("missing weight {name}"),
+        }
+    }
+
     /// Shape and numbers of one tensor.
     pub(crate) fn take(&mut self, name: &str) -> (Vec<usize>, Vec<f32>) {
         let (shape, numbers) = self.0.remove(name).unwrap_or_else(|| panic!("missing weight {name}"));

@@ -11,6 +11,10 @@ const IO_MARGIN: f32 = 0.06;
 /// How much longer than measured a step may take before the sound breaks.
 const RESERVE: f32 = 2.0;
 
+/// How much longer than measured the graphics chip may take before the usual
+/// networks do its work.
+const PATIENCE: f32 = 1.4;
+
 /// How the requested delay is divided.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Plan {
@@ -91,13 +95,19 @@ pub fn tune(engine: &Engine, cfg: Config, want: f32, fixed: bool) -> (Config, Pl
     if !fixed && cfg.finds_music() {
         windows.push(Config::live_light().window);
     }
-    let mut all: Vec<Config> = sizes.iter().flat_map(|&size| windows.iter().map(move |&window| Config { size, window, ..cfg })).collect();
+    let mut all: Vec<Config> = sizes.iter().flat_map(|&size| windows.iter().map(move |&window| Config { size, window, strong: false, ..cfg })).collect();
     if !fixed && !cfg.finds_music() {
         // Hearing more of the future leaves less music. The rest of the delay
         // must be at least 0.7 s, or it is not worth trying.
         let far = AHEAD.into_iter().filter(|&n| n > cfg.lookahead && n as f32 / RATE as f32 + 0.7 <= want);
         let far: Vec<usize> = far.chain([cfg.lookahead]).collect();
         all = all.into_iter().flat_map(|c| far.iter().map(move |&lookahead| Config { lookahead, ..c })).collect();
+    }
+    if cfg.strong {
+        // First choice, if the graphics chip is fast enough. With a longer delay
+        // it gets longer steps: they were measured to help as much as hearing more
+        // of the future, for a third of the work.
+        all.insert(0, cfg);
     }
     if cfg.finds_music() && !cfg.remove_singing {
         all.push(Config { size: Size::Small, more_sounds: false, ..cfg });
@@ -108,6 +118,12 @@ pub fn tune(engine: &Engine, cfg: Config, want: f32, fixed: bool) -> (Config, Pl
         // Like hearing more of the past, this is not worth a busy computer.
         let busy = c.lookahead > cfg.lookahead && cost / p.step as f32 * RATE as f32 > 0.5;
         if fits(&p, want) && !busy {
+            if c.strong {
+                // The usual networks take over when the chip is late, so they must
+                // be ready, and the wait must leave them time.
+                measure(&mut engine.remover(Config { strong: false, ..c }), p.step.min(RATE / 2), 1);
+                return (Config { patience: PATIENCE * cost, ..c }, p, cost);
+            }
             return (c, p, cost);
         }
         if best.as_ref().is_none_or(|(_, b, _): &(Config, Plan, f32)| p.delay < b.delay) {
@@ -196,10 +212,12 @@ impl Load {
     /// `share` is the time the step took, divided by the time it covers.
     pub fn after_step(&mut self, cfg: &mut Config, share: f32) {
         self.slow = if share > 0.85 { self.slow + 1 } else { 0 };
-        let light = cfg.size != self.wanted.size || cfg.more_sounds != self.wanted.more_sounds;
+        let light = (cfg.size, cfg.more_sounds, cfg.strong) != (self.wanted.size, self.wanted.more_sounds, self.wanted.strong);
         if self.slow >= 2 {
             self.slow = 0;
-            if cfg.size == Size::Full {
+            if cfg.strong {
+                cfg.strong = false;
+            } else if cfg.size == Size::Full {
                 cfg.size = Size::Small;
             } else if cfg.finds_music() && !cfg.remove_singing {
                 cfg.more_sounds = false;
@@ -211,7 +229,7 @@ impl Load {
             }
             self.since = Instant::now();
         } else if light && share < 0.5 && self.since.elapsed() > self.retry {
-            (cfg.size, cfg.more_sounds) = (self.wanted.size, self.wanted.more_sounds);
+            (cfg.size, cfg.more_sounds, cfg.strong) = (self.wanted.size, self.wanted.more_sounds, self.wanted.strong);
             // If it is still too much, wait longer the next time.
             self.retry = (self.retry * 2).min(Duration::from_secs(600));
         }
@@ -240,6 +258,17 @@ mod tests {
         l.retry = Duration::ZERO;
         l.after_step(&mut cfg, 0.2);
         assert_eq!((cfg.size, cfg.more_sounds), (Size::Full, true));
+    }
+
+    #[test]
+    fn busy_graphics_chip_gets_replaced() {
+        let mut cfg = Config { voices_only: true, strong: true, ..Config::live() };
+        let mut l = Load::new(cfg);
+        (0..2).for_each(|_| l.after_step(&mut cfg, 1.5));
+        assert_eq!((cfg.strong, cfg.size), (false, Size::Full));
+        l.retry = Duration::ZERO;
+        l.after_step(&mut cfg, 0.2);
+        assert!(cfg.strong);
     }
 
     #[test]

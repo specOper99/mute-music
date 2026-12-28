@@ -1,7 +1,9 @@
 //! Command-line options.
 
 use mute_music::stream::{Config, RATE};
+use mute_music::strong::default_file;
 use mute_music::voice::Size;
+use std::path::PathBuf;
 
 pub const HELP: &str = "\
 mute-music - removes music from anything you play, keeps speech and sounds
@@ -20,6 +22,10 @@ Options:
   --keep-music PERCENT   leave some of the music in (default 0)
   --voices-only          keep voices and nothing else: lets the least music
                          through, but footsteps, doors and applause go too
+  --strong               keep voices only, found by the strong model: clearer
+                         voices. Needs a good graphics chip and the model's
+                         file, which is not included (see README)
+  --strong-file FILE     the same, with the file at another place
   --more-sounds          keep more of the deep and quiet sounds that can go with
                          the music while nobody speaks, but let more music
                          through and need more work
@@ -58,6 +64,8 @@ pub struct Opts {
     /// Samples per step when working on files.
     pub step: usize,
     pub threads: usize,
+    /// File of the strong model.
+    pub strong: PathBuf,
     pub delay: f32,
     pub output: Option<String>,
     pub set_default: bool,
@@ -84,6 +92,7 @@ impl Opts {
             fixed: false,
             step: 0,
             threads: 0,
+            strong: default_file(),
             delay: 1.0,
             output: None,
             set_default: true,
@@ -105,6 +114,8 @@ impl Opts {
                 "--keep-music" => o.cfg.music = number(&a, &val()?, 0.0, 100.0)? / 100.0,
                 "--small" => o.cfg.size = Size::Small,
                 "--voices-only" => o.cfg.voices_only = true,
+                "--strong" => o.cfg.strong = true,
+                "--strong-file" => (o.cfg.strong, o.strong) = (true, val()?.into()),
                 "--more-sounds" => o.cfg.more_sounds = true,
                 // Became the default; still accepted.
                 "--less-music" => o.cfg.more_sounds = false,
@@ -127,6 +138,10 @@ impl Opts {
                 _ => o.args.push(a),
             }
         }
+        if o.cfg.strong && (o.cfg.more_sounds || o.cfg.remove_singing || o.cfg.size == Size::Small) {
+            return Err("use --strong without --small, --more-sounds or --remove-singing".into());
+        }
+        o.cfg.voices_only |= o.cfg.strong;
         let base = if o.command == "live" { Config::live() } else { Config::files() };
         o.fixed = window.is_some();
         o.cfg.window = window.unwrap_or(base.window);
@@ -182,7 +197,7 @@ mod tests {
 
     #[test]
     fn rejects_nonsense() {
-        for s in ["clean --what", "live --delay", "live --delay soon", "live --delay NaN", "--threads 0", "live --voices-only --remove-singing", "live --more-sounds --voices-only", "pipe --window 1 --lookahead 1"] {
+        for s in ["clean --what", "live --delay", "live --delay soon", "live --delay NaN", "--threads 0", "live --voices-only --remove-singing", "live --more-sounds --voices-only", "live --strong --small", "clean --strong-file", "pipe --window 1 --lookahead 1"] {
             assert!(parse(s).is_err(), "{s}");
         }
     }

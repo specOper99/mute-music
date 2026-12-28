@@ -1,0 +1,13 @@
+// Softmax of the first `places` numbers of each row; the rest of the row is 0.
+// One group for each row.
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Job { Half a; uint batch, places, wide; } job;
+void main() {
+    uint at = (gl_WorkGroupID.y * job.wide + gl_WorkGroupID.x) * job.wide, me = gl_LocalInvocationID.x;
+    float high = -1e30, sum = 0.0;
+    for (uint i = me; i < job.places; i += 64) high = max(high, float(job.a.at[at + i]));
+    high = highest(high);
+    for (uint i = me; i < job.places; i += 64) sum += exp(float(job.a.at[at + i]) - high);
+    sum = 1.0 / total(sum);
+    for (uint i = me; i < job.wide; i += 64) job.a.at[at + i] = float16_t(i < job.places ? exp(float(job.a.at[at + i]) - high) * sum : 0.0);
+}

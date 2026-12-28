@@ -13,6 +13,12 @@ It is one program of about 33 MB with the models inside. It needs no graphics
 card, no Python and no internet connection. Nothing you play leaves your
 computer.
 
+| Your computer | Use |
+|---|---|
+| slow, or without a fan | `--small` |
+| normal | nothing extra; the program picks what fits |
+| with a good graphics chip | [`--strong`](#the-strong-model), for the clearest voices |
+
 ## Install
 
 You need [Rust](https://rustup.rs) 1.89 or newer to build it, and `ffmpeg` for
@@ -43,6 +49,7 @@ Calls and games are not a good fit: they cannot wait a second.
 | Option | Meaning |
 |---|---|
 | `--voices-only` | keep voices and nothing else: lets the least music through |
+| `--strong` | voices only, found by a much larger model on the graphics chip: clearer voices ([needs a file](#the-strong-model)) |
 | `--more-sounds` | keep more of the deep and quiet sounds that can go with the music, but let more music through |
 | `--delay 2` | longer delay: the models hear more of what follows, so less music is left; also leaves slower computers time for the full models. `--delay 4` gives the best sound |
 | `--keep-music 20` | leave 20 % of the music in |
@@ -81,6 +88,45 @@ you last used them, or at the next start.
 
 `mute-music pipe` filters raw audio (32-bit float, stereo, 44100 Hz) from
 standard input to standard output, with unchanged length and timing.
+
+### The strong model
+
+`--strong` keeps voices only and finds them with a model 25 times as large, on
+the graphics chip. It works with `live`, `clean` and `pipe`, and with `serve` for
+the choice "Voices only".
+
+You need:
+
+* a good graphics chip with a Vulkan 1.3 driver and about 1 GB of free memory;
+* the model, which is too large to be part of this program: download
+  `MelBandRoformer.ckpt` (913 MB) from
+  <https://huggingface.co/KimberleyJSN/melbandroformer>, then run this once,
+  with Python, numpy and PyTorch:
+
+```bash
+python tools/export_strong.py MelBandRoformer.ckpt
+```
+
+If the graphics chip is late because something else keeps it busy, the usual voice
+models do that part, so the sound does not stop.
+
+It loses less of the voice and leaves it clearer. The music left behind the voice
+is about the same. Measured on the same 24 mixes as below, and on 18 with Arabic
+speech:
+
+| | Music left behind speech | Voice lost | Clarity (SI-SDR, higher is better) |
+|---|---|---|---|
+| `--voices-only` | -23.6 dB | 0.4 dB | 11.4 dB |
+| `--strong` | -23.3 dB | 0.2 dB | 13.2 dB |
+| `--strong --delay 2` | -24.4 dB | 0.2 dB | 13.6 dB |
+| `--strong`, files | -24.6 dB | 0.2 dB | 14.0 dB |
+| Arabic, `--voices-only` | -21.7 dB | 0.4 dB | 13.0 dB |
+| Arabic, `--strong` | -20.9 dB | 0.1 dB | 15.3 dB |
+
+On the graphics chip of an AMD Ryzen AI Max+ 395 (Radeon 8060S) one step takes
+0.18 s: 41 % of the time at the normal delay, 13 % with `--delay 2`. Files are
+cleaned at 10 times their playing speed. `mute-music bench --strong` shows this
+for your computer.
 
 ## How well it works
 
@@ -158,7 +204,7 @@ the model rests.
 
 ## What has been tested
 
-Linux on an x86-64 PC: all modes, in an isolated PipeWire 1.6 session with
+Linux on an x86-64 PC: all modes, `--strong` on one AMD graphics chip only, in an isolated PipeWire 1.6 session with
 WirePlumber, and in Chrome. The code for files, the web page and `pipe` has
 nothing Linux-specific and includes paths for ARM processors, but it has not
 been built or run on Windows, macOS or ARM.
@@ -191,6 +237,7 @@ bits per number, which changes the scores for speech by less than 0.1 dB. Tests 
 | Path | Content |
 |---|---|
 | `src/voice.rs` | the voice networks and the one that keeps every sound but music |
+| `src/strong.rs`, `gpu.rs`, `shaders/` | the strong voice model and what runs it on a graphics chip, through Vulkan |
 | `src/net.rs` | the music network, for `--more-sounds` and `--remove-singing` |
 | `src/kernels.rs`, `pool.rs`, `fft.rs` | arithmetic and threads |
 | `src/weights.rs` | reading the compressed models |
@@ -198,7 +245,7 @@ bits per number, which changes the scores for speech by less than 0.1 dB. Tests 
 | `src/singing.rs` | finding singing by its pitch, for `--remove-singing` |
 | `src/live.rs`, `pace.rs` | the PipeWire device and delay control |
 | `src/media.rs`, `serve.rs`, `page.html` | files and the web page |
-| `tools/` | model conversion and scoring (Python, for developers) |
+| `tools/` | model conversion, scoring and building the shaders (Python, for developers) |
 
 Tests: `cargo test --release`
 

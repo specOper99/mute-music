@@ -58,8 +58,11 @@ struct Server {
     step: usize,
     live: Config,
     pace: Plan,
-    /// The same for keeping more sounds and for removing singing, once needed.
-    heavy: [OnceLock<(Config, Plan)>; 2],
+    /// The same for keeping more sounds, for removing singing and for the strong
+    /// model, once needed.
+    heavy: [OnceLock<(Config, Plan)>; 3],
+    /// Voices only are found by the strong model.
+    strong: bool,
     dir: PathBuf,
     jobs: Mutex<HashMap<String, Job>>,
     streams: Mutex<HashMap<String, Arc<Session>>>,
@@ -71,7 +74,7 @@ pub fn run(o: &Opts) -> Res<()> {
     let listener = TcpListener::bind((o.host.as_str(), o.port))
         .map_err(|e| format!("cannot listen on {}:{} ({e}); try another --port", o.host, o.port))?;
     let at = listener.local_addr()?;
-    let engine = Engine::new(o.threads);
+    let engine = Engine::open(o)?;
     let (live, pace, _) = tune(&engine, Config::live(), 1.0, false);
     let dir = work_dir(at.port())?;
     let (tx, rx) = mpsc::channel::<String>();
@@ -82,6 +85,7 @@ pub fn run(o: &Opts) -> Res<()> {
         live,
         pace,
         heavy: Default::default(),
+        strong: o.cfg.strong,
         dir,
         jobs: Mutex::default(),
         streams: Mutex::default(),
@@ -299,7 +303,7 @@ impl Server {
     fn wish(r: &Request, base: Config) -> Config {
         let sounds = r.query.split('&').find_map(|p| p.strip_prefix("sounds="));
         let is = |s| sounds == Some(s);
-        Config { music: Self::keep(r), voices_only: is("voices"), more_sounds: is("more"), remove_singing: is("nosinging"), ..base }
+        Config { strong: base.strong && is("voices"), music: Self::keep(r), voices_only: is("voices"), more_sounds: is("more"), remove_singing: is("nosinging"), ..base }
     }
 
     // ------------------------------------------------------------ files
@@ -444,11 +448,11 @@ impl Server {
     // ------------------------------------------------------------- live
 
     fn open_stream(&self, r: &Request) -> Reply {
-        let mut cfg = Self::wish(r, self.live);
+        let mut cfg = Self::wish(r, Config { strong: self.strong, ..self.live });
         let mut pace = self.pace;
-        if cfg.finds_music() {
+        if cfg.finds_music() || cfg.strong {
             // Needs more work than what was planned for; found out only once.
-            let plan = &self.heavy[cfg.remove_singing as usize];
+            let plan = &self.heavy[if cfg.strong { 2 } else { cfg.remove_singing as usize }];
             let (c, p) = *plan.get_or_init(|| {
                 let wanted = Config { music: 0.0, size: Size::Full, ..cfg };
                 let (c, p, _) = tune(&self.engine, wanted, 1.0, false);
@@ -463,6 +467,7 @@ impl Server {
         if !all.is_empty() {
             // The plans are for one listener at a time.
             cfg.size = Size::Small;
+            cfg.strong = false;
         }
         let id = new_id();
         let s = Session { remover: Mutex::new((self.engine.remover(cfg), Load::new(cfg))), touched: Mutex::new(Instant::now()) };

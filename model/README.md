@@ -51,6 +51,25 @@ To rebuild (needs numpy and onnxruntime):
     python tools/export_voice.py Kim_Vocal_2.onnx model/voice.bin tests/data/voice.bin
     python tools/export_voice.py UVR_MDXNET_2_9682.onnx model/voice-small.bin tests/data/voice-small.bin
 
+## The strong voice model (not included)
+
+`--strong` uses `MelBandRoformer.ckpt` by Kimberley Jensen, from
+<https://huggingface.co/KimberleyJSN/melbandroformer>. Everyone who wants it has
+to download it and turn it into `strong.bin` with `tools/export_strong.py`, which
+stores the numbers in half precision and changes nothing else. SHA-256 of the
+file it was tested with:
+
+* `87201f4d31afb5bc79993230fc49446918425574db48c01c405e44f365c7559e` MelBandRoformer.ckpt
+
+Terms:
+
+* Weights: MIT, as stated on the model page since April 2026 (revision
+  `ac9b0614ab3cd7f77219e18ba494dfd93956c348`; before that it said GPL-3.0). The
+  model is left out because of its size.
+* Network design: *Mel-Band RoFormer for Music Source Separation*,
+  arXiv:2310.01809, by Ju-Chiang Wang, Wei-Tsung Lu and Minz Won. The code here
+  was written for this program.
+
 ## Every sound but music
 
 `sounds.bin` is `UVR_MDXNET_2_9682.onnx` (see above) trained further for this

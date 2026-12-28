@@ -1,0 +1,9 @@
+// b = a sigmoid(a'), where a' are the `cols` numbers after a.
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Job { Half a, b; uint rows, cols, a_row, b_row; } job;
+void main() {
+    uint r = gl_WorkGroupID.x, c = gl_WorkGroupID.y * 64 + gl_LocalInvocationID.x;
+    if (c >= job.cols) return;
+    uint at = r * job.a_row + c;
+    job.b.at[r * job.b_row + c] = float16_t(float(job.a.at[at]) / (1.0 + exp(-float(job.a.at[at + job.cols]))));
+}

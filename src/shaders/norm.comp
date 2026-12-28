@@ -1,0 +1,11 @@
+// Scales each row of a to length sqrt(cols), times g: b = a / |a| sqrt(cols) g.
+// One group for each row.
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Job { Half a, b, g; uint rows, cols, a_row, b_row; } job;
+void main() {
+    uint r = gl_WorkGroupID.x, a = r * job.a_row, b = r * job.b_row;
+    float sum = 0.0;
+    for (uint i = gl_LocalInvocationID.x; i < job.cols; i += 64) { float v = float(job.a.at[a + i]); sum += v * v; }
+    float k = sqrt(float(job.cols)) / max(sqrt(total(sum)), 1e-12);
+    for (uint i = gl_LocalInvocationID.x; i < job.cols; i += 64) job.b.at[b + i] = float16_t(float(job.a.at[a + i]) * k * float(job.g.at[i]));
+}

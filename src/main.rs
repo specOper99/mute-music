@@ -11,6 +11,7 @@ mod serve;
 use mute_music::{
     pool::Pool,
     stream::{Config, Frame, Nets, Remover, RATE},
+    strong::Strong,
     voice::Size,
 };
 use opts::Opts;
@@ -63,6 +64,19 @@ impl Engine {
         Engine { nets: Arc::new(Nets::default()), pool: Arc::new(Pool::new(threads)) }
     }
 
+    /// With the strong model, if the options ask for it.
+    pub fn open(o: &Opts) -> Res<Engine> {
+        let e = Engine::new(o.threads);
+        if o.cfg.strong {
+            let file = std::fs::read(&o.strong)
+                .map_err(|e| format!("cannot read the strong model at {} ({e}). See README.md for how to get it", o.strong.display()))?;
+            let s = Strong::new(&file).map_err(|e| format!("--strong does not work here: {e}"))?;
+            eprintln!("The strong model runs on {}.", s.chip());
+            e.nets.set_strong(s);
+        }
+        Ok(e)
+    }
+
     pub fn remover(&self, cfg: Config) -> Remover {
         Remover::new(self.nets.clone(), self.pool.clone(), cfg)
     }
@@ -85,7 +99,7 @@ fn clean(o: &Opts) -> Res<()> {
     if o.out.is_some() && o.args.len() > 1 {
         return Err("--out works with one file at a time".into());
     }
-    let engine = Engine::new(o.threads);
+    let engine = Engine::open(o)?;
     let mut failed = 0;
     for name in &o.args {
         if let Err(e) = clean_one(&engine, o, Path::new(name)) {
@@ -128,6 +142,13 @@ fn clean_one(engine: &Engine, o: &Opts, src: &Path) -> Res<()> {
 }
 
 fn bench(o: &Opts) -> Res<()> {
+    if o.cfg.strong {
+        let cfg = Config { strong: true, voices_only: true, ..Config::live() };
+        let (cfg, p, cost) = pace::tune(&Engine::open(o)?, cfg, o.delay, false);
+        let seconds = |n: usize| n as f32 / RATE as f32;
+        println!("{}: {:.0} ms for every {:.0} ms of sound at a delay of {:.2} s.", if cfg.strong { "Strong model" } else { "Too slow for the strong model; others" }, cost * 1e3, seconds(p.step) * 1e3, seconds(p.delay));
+        return Ok(());
+    }
     let mut threads = vec![1, 2, 4, 8, o.threads];
     threads.sort();
     threads.dedup();
@@ -156,7 +177,7 @@ fn bench(o: &Opts) -> Res<()> {
 
 /// Raw audio in, raw audio out: 32-bit float, stereo, 44100 Hz.
 fn pipe(o: &Opts) -> Res<()> {
-    let mut r = Engine::new(o.threads).remover(o.cfg);
+    let mut r = Engine::open(o)?.remover(o.cfg);
     filter(&mut r, o.step, io::stdin().lock(), io::stdout().lock(), |_| {})?;
     Ok(())
 }
