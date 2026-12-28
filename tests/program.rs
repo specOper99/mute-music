@@ -11,6 +11,7 @@ const EXE: &str = env!("CARGO_BIN_EXE_mute-music");
 fn have_ffmpeg() -> bool {
     let ok = Command::new("ffmpeg").arg("-version").output().is_ok_and(|o| o.status.success());
     if !ok {
+        assert!(std::env::var_os("REQUIRE_FFMPEG").is_none(), "ffmpeg is not installed");
         eprintln!("skipped: ffmpeg is not installed");
     }
     ok

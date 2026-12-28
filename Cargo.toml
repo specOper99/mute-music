@@ -8,7 +8,6 @@ license = "MIT"
 
 [lib]
 name = "mute_music"
-crate-type = ["rlib", "cdylib"]
 
 [[bin]]
 name = "mute-music"

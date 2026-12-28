@@ -132,7 +132,7 @@ unsafe fn driver() -> Option<Ptr> {
         fn dlopen(name: *const c_char, how: i32) -> *mut c_void;
         fn dlsym(lib: *mut c_void, name: *const c_char) -> *mut c_void;
     }
-    let lib = [c"libvulkan.so.1", c"libvulkan.so"].into_iter().map(|n| dlopen(n.as_ptr(), 2)).find(|l| !l.is_null())?;
+    let lib = [c"libvulkan.so.1", c"libvulkan.so", c"libvulkan.1.dylib", c"libMoltenVK.dylib"].into_iter().map(|n| dlopen(n.as_ptr(), 2)).find(|l| !l.is_null())?;
     let p = dlsym(lib, c"vkGetInstanceProcAddr".as_ptr());
     (!p.is_null()).then_some(p as Ptr)
 }
