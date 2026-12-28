@@ -1,34 +1,87 @@
-# mute-music
+<div align="center">
 
-Removes the instruments from anything you play and keeps every voice, spoken,
-shouted or sung. Other sounds (footsteps, doors, rain, crowds) stay too, unless
-you ask for voices only.
+<img src="site/icon.svg" width="88" alt="">
 
+# Mute Music · كتم الموسيقى
+
+**Keep the words. Let the music go.**
+
+﴿ الَّذِينَ يَسْتَمِعُونَ الْقَوْلَ فَيَتَّبِعُونَ أَحْسَنَهُ ﴾
+
+*Those who listen to the word and follow the best of it* (the meaning of Quran 39:18)
+
+[Web page](https://specoper99.github.io/mute-music/) ·
+[Download](https://github.com/specOper99/mute-music/releases/latest) ·
+[بالعربية](#بالعربية)
+
+</div>
+
+So much good knowledge arrives with a sound you never asked for. Mute Music
+removes the instruments from what you play and keeps every voice, spoken, shouted
+or sung. Other sounds (footsteps, doors, rain, crowds) stay too, unless you ask
+for voices only.
+
+* **An app that stays with you**: one switch, an icon in the taskbar, English and
+  Arabic. Close the window and it keeps working.
 * **Live**, for everything a Linux computer plays, with the picture kept in step
 * **Files**: videos and recordings, without touching the picture
-* **Web page** you host yourself, to clean files from any phone or computer, or
-  to listen to a browser tab without its music
+* **For the whole household**: host the page on one computer, and every phone at
+  home can clean its files there
+* **Private**: no account, no advertising, no internet connection. Nothing you
+  play leaves your computer.
 
 It is one program of about 33 MB with the models inside. It needs no graphics
-card, no Python and no internet connection. Nothing you play leaves your
-computer.
+card.
 
-| Your computer | Use |
-|---|---|
-| slow, or without a fan | `--small` |
-| normal | nothing extra; the program picks what fits |
-| with a good graphics chip | [`--strong`](#the-strong-model), for the clearest voices |
+| | Files | A browser tab, in Chrome or Edge | Everything the computer plays | App with taskbar icon |
+|---|---|---|---|---|
+| Linux (PC, ARM) | yes | yes | yes, with PipeWire | yes |
+| Windows (PC, ARM) | yes | yes | not yet | yes |
+| macOS 11 or newer | yes | yes | not yet | yes |
 
 ## Install
 
-You need [Rust](https://rustup.rs) 1.89 or newer to build it, and `ffmpeg` for
-cleaning files.
+Get the file for your computer from the
+[latest release](https://github.com/specOper99/mute-music/releases/latest) and
+unpack it. To clean files, install [ffmpeg](https://ffmpeg.org/download.html) too.
+
+* **Linux**: run `./mute-music app`. With `./mute-music app --install` it also
+  appears in your menu of apps; keep the program where it is afterwards.
+* **Windows**: open `mute-music.exe`. The program is not signed, so Windows may
+  ask first: *More info*, then *Run anyway*.
+* **macOS**: open *Mute Music*. The app is not signed by Apple, so the first try
+  is refused; allow it in *System Settings, Privacy & Security*.
+
+To build it yourself you need [Rust](https://rustup.rs) 1.89 or newer:
 
 ```bash
 cargo install --path .
 ```
 
 ## Use
+
+### The app
+
+```bash
+mute-music app
+```
+
+opens a window with one large switch, and settings for quality, delay and what to
+keep. Closing the window does not stop anything: the app stays in the taskbar (the
+menu bar on a Mac). Its icon is green while music is removed. The menu of the icon
+opens the window again, turns the switch, and quits. *Start with the computer*
+is off until you choose it.
+
+The window is a page shown by your browser, which only this computer can open. On
+GNOME the icon needs the *AppIndicator* extension, which Ubuntu already has.
+
+| Your computer | Quality |
+|---|---|
+| slow, or without a fan | *Light* |
+| normal | *Normal*: the program picks what fits |
+| with a good graphics chip | *Strong*, for the clearest voices ([needs a file](#the-strong-model)) |
+
+Everything below works without the app, from a terminal.
 
 ### Everything this computer plays (Linux with PipeWire)
 
@@ -204,10 +257,19 @@ the model rests.
 
 ## What has been tested
 
-Linux on an x86-64 PC: all modes, `--strong` on one AMD graphics chip only, in an isolated PipeWire 1.6 session with
-WirePlumber, and in Chrome. The code for files, the web page and `pipe` has
-nothing Linux-specific and includes paths for ARM processors, but it has not
-been built or run on Windows, macOS or ARM.
+* **By hand, on Linux with an x86-64 processor:** all modes and the app, with
+  PipeWire 1.6 and WirePlumber, GNOME and Chrome. `--strong` ran on one AMD
+  graphics chip only.
+* **By GitHub's computers, on every change:** Linux, Windows and macOS, on PC and
+  ARM processors. They build the program, compare the networks with the originals,
+  clean files, use the web server, start and stop the app, and check that all
+  systems produce the same sound.
+* **Not tried by a person yet:** the program and its icon on a real Windows
+  computer or Mac. If you have one, please
+  [tell us how it went](https://github.com/specOper99/mute-music/issues).
+
+ARM computers with few processor cores may be too slow to listen live, even with
+the light quality. `mute-music bench` tells you.
 
 ## How it works
 
@@ -243,8 +305,10 @@ bits per number, which changes the scores for speech by less than 0.1 dB. Tests 
 | `src/weights.rs` | reading the compressed models |
 | `src/stream.rs` | windows, crossfades, stereo |
 | `src/singing.rs` | finding singing by its pitch, for `--remove-singing` |
+| `src/app.rs`, `tray/` | the app in the background and its icon on each system |
 | `src/live.rs`, `pace.rs` | the PipeWire device and delay control |
 | `src/media.rs`, `serve.rs`, `page.html` | files and the web page |
+| `site/` | the public web page |
 | `tools/` | model conversion, scoring and building the shaders (Python, for developers) |
 
 Tests: `cargo test --release`
@@ -255,3 +319,32 @@ The program is under the MIT licence. The models have their own terms; see
 [model/README.md](model/README.md). **Read it before you redistribute the
 program:** the licence of the two voice models, and so of the one made from
 them, is not stated clearly.
+
+With thanks to [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui)
+by Anjok07 and aufr33, to Kimberley Jensen, to KUIELab, and to the authors of TIGER,
+whose work this program stands on.
+
+Mute Music is a tool to help you, not a religious ruling.
+
+## بالعربية
+
+<div dir="rtl">
+
+**أبقِ الكلام، ودع الموسيقى.**
+
+كم من علم نافع يأتي ومعه ما لا تريد سماعه. يزيل هذا البرنامج الموسيقى مما تشغّله
+ويُبقي كل صوت بشري، ومعه سائر الأصوات كالخطى والمطر والناس، إلا إذا اخترت الأصوات
+البشرية وحدها.
+
+* تطبيق بزر واحد، بالعربية والإنجليزية، يبقى في شريط المهام ويعمل بعد إغلاق نافذته.
+* على لينكس: ينقّي كل ما يشغّله الحاسوب مباشرة. وعلى ويندوز وماك: الملفات وألسنة
+  المتصفح فقط حتى الآن.
+* لا حساب ولا إعلانات ولا حاجة إلى الإنترنت، وما تسمعه لا يغادر حاسوبك.
+
+نزّله من [صفحة الإصدارات](https://github.com/specOper99/mute-music/releases/latest)، وفك
+الضغط، ثم افتح البرنامج. ولتنقية الملفات ثبّت ffmpeg أيضًا.
+
+ليس البرنامج كاملًا: قد يبقى أثر من آلة عالية تحت الصوت. وهو أداة تعينك، لا فتوى.
+نسأل الله أن ينفع به.
+
+</div>

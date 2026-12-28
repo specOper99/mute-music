@@ -1,9 +1,11 @@
 # Builds and tests the program on every system. The finished programs are at the
-# bottom of the page of each run, for 30 days.
+# bottom of the page of each run, for 30 days. A tag such as v1.2.3 publishes them.
 name: Build
 
 on:
   push:
+    branches: ["**"]
+    tags: ["v*"]
     paths: [".github/**", "Cargo.*", "model/*.bin", "src/**", "tests/**", "tools/*"]
   workflow_dispatch:
 
@@ -78,7 +80,7 @@ jobs:
       - name: Pack
         run: |
           mkdir -p out/mute-music
-          cp README.md out/mute-music/
+          cp README.md LICENSE out/mute-music/
           cp model/README.md out/mute-music/MODELS.md
           cp model/LICENSE out/mute-music/LICENSE-music-model
           cp model/TIGER-CODE-LICENSE out/mute-music/
@@ -117,3 +119,31 @@ jobs:
           path: same
           merge-multiple: true
       - run: python3 tools/same_sound.py compare same/linux-x64 same/*
+
+  publish:
+    name: publish the programs
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, compare]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: mute-music-*
+          path: all
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" = "$GITHUB_REF_NAME"
+          mkdir dist
+          for d in all/*; do
+            n=$(basename "$d")
+            if [ -f "$d/mute-music.tar.gz" ]; then mv "$d/mute-music.tar.gz" "dist/$n.tar.gz"
+            else (cd "$d" && zip -qr "$OLDPWD/dist/$n.zip" mute-music); fi
+          done
+          cd dist && test "$(ls | wc -l)" = 5 && sha256sum * > SHA256SUMS && cat SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Mute Music ${GITHUB_REF_NAME#v}" --generate-notes ./*

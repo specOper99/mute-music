@@ -110,6 +110,7 @@ pub fn serve(o: &Opts, listener: TcpListener, app: Option<Arc<App>>) -> Res<()> 
     });
 
     if s.app.is_none() {
+        s.live_settings();
         println!("Open http://{} in a browser. Press Ctrl+C to stop.", if at.ip().is_unspecified() { format!("localhost:{}", at.port()) } else { at.to_string() });
     }
     if !at.ip().is_loopback() {
@@ -310,6 +311,15 @@ impl Server {
         c.get_mut().write_all(&m)
     }
 
+    /// What suits this computer for listening live. Measured once, which takes a
+    /// moment; the app leaves it until somebody wants to listen to a tab.
+    fn live_settings(&self) -> (Config, Plan) {
+        *self.live.get_or_init(|| {
+            let (config, plan, _) = tune(&self.engine, Config::live(), 1.0, false);
+            (config, plan)
+        })
+    }
+
     /// Whether the browser means this computer. Another website could otherwise
     /// point its own name here and use the app.
     fn is_local(&self, r: &Request) -> bool {
@@ -506,10 +516,7 @@ impl Server {
     // ------------------------------------------------------------- live
 
     fn open_stream(&self, r: &Request) -> Reply {
-        let (live, mut pace) = *self.live.get_or_init(|| {
-            let (c, p, _) = tune(&self.engine, Config::live(), 1.0, false);
-            (c, p)
-        });
+        let (live, mut pace) = self.live_settings();
         let mut cfg = match self.wish(r, Config { strong: self.strong, ..live }) {
             Ok(c) => c,
             Err(e) => return problem("400 Bad Request", &e),
