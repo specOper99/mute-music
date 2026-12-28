@@ -98,17 +98,17 @@ and nobody speaks (0 is best):
 
 | | Music left behind speech | Music left behind other sounds | Sounds lost | Music alone |
 |---|---|---|---|---|
-| default | -20.8 dB | -18.7 dB | 2.4 dB | -37 dB |
-| default with `--delay 2` | -21.5 dB | -19.9 dB | 2.6 dB | -41 dB |
-| default with `--delay 4`, and files | -22.4 dB | -20.5 dB | 2.4 dB | -42 dB |
-| `--small` | -18.8 dB | -17.7 dB | 2.2 dB | -43 dB |
+| default | -23.1 dB | -21.1 dB | 2.7 dB | -43 dB |
+| default with `--delay 2` | -23.9 dB | -22.7 dB | 2.6 dB | -46 dB |
+| default with `--delay 4`, and files | -24.8 dB | -23.1 dB | 2.6 dB | -48 dB |
+| `--small` | -20.5 dB | -19.9 dB | 2.5 dB | -47 dB |
 | `--more-sounds` | -18.3 dB | -15.1 dB | 0.7 dB | -31 dB |
 | `--more-sounds --small` | -16.9 dB | -14.5 dB | 0.6 dB | -25 dB |
-| `--voices-only` | -21.6 dB | | all | -44 dB |
-| `--voices-only --small` | -18.8 dB | | most | -31 dB |
+| `--voices-only` | -24.1 dB | | all | -51 dB |
+| `--voices-only --small` | -20.8 dB | | most | -33 dB |
 
-All settings make speech less than half a decibel quieter. With Arabic speech
-(18 mixes), the default left -16.8 dB of music, `--small` -14.8, `--more-sounds`
+All settings make speech only about half a decibel quieter, or less. With Arabic speech
+(18 mixes), the default left -18.7 dB of music, `--small` -16.2, `--more-sounds`
 -15.4, and the last two together -13.8. Take
 the numbers as a guide, not as a benchmark.
 
@@ -178,7 +178,10 @@ been built or run on Windows, macOS or ARM.
 3. **Check.** The two parts are added. The network from step 2 also listens to
    the original, and where it hears less than the sum, the sum is turned down, by
    4 dB at most. `--more-sounds` and `--voices-only` skip this step.
-4. The pieces are joined with short crossfades.
+4. **Doubts.** Where less than 70 % of a sound is left, what remains is mostly
+   music that the networks were not sure about, so it is turned down further.
+   Sounds without music are not touched. `--more-sounds` skips this step.
+5. The pieces are joined with short crossfades.
 
 The networks run on an engine written for them, without other libraries. Most of
 their work is in 3 x 3 filters, which it does with Winograd's method: a quarter

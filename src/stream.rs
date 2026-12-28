@@ -23,12 +23,21 @@ const BEFORE: usize = 12 * voice::HOP;
 /// silence other sounds for little gain.
 const CHECK: f32 = 0.63;
 
+/// Sound that kept less than this share of its level is turned down further, in
+/// proportion. On held-out mixes this left about 2 dB less music and took 0.3 dB
+/// or less from everything else. Higher values cost more than they give.
+const SURE: f32 = 0.7;
+
 /// An earlier answer about the last 0.2 s it heard is not worth using.
 const UNSURE: usize = 16 * HOP;
 
 /// Useful amounts of future for the voice networks: each leaves up to a decibel
 /// less music than the next.
 pub const AHEAD: [usize; 3] = [155 * HOP, 86 * HOP, 43 * HOP];
+
+fn size(v: Cpx) -> f32 {
+    v.re * v.re + v.im * v.im
+}
 
 /// One stereo sample.
 pub type Frame = [f32; 2];
@@ -265,6 +274,7 @@ impl Remover {
         if self.cfg.voices_only {
             self.voices_new.clear();
             self.voices_new.extend_from_slice(&self.voices[start..]);
+            self.doubt(0, start);
             self.finish(start, end, 0);
             return;
         }
@@ -291,6 +301,7 @@ impl Remover {
             sounds.extract(&self.pool, &mut self.voice_work, x, &mut self.voices_two);
             self.agree(start - from, CHECK);
         }
+        self.doubt(start - from, from);
         self.finish(start, end, start - from);
     }
 
@@ -342,6 +353,33 @@ impl Remover {
     /// music that one of them lets through is mostly caught by the other. Nothing
     /// in `voices_new` gets quieter than `least` times what it was.
     fn agree(&mut self, from: usize, least: f32) {
+        self.join(from, |x, y| {
+            let (p, q) = (size(x), size(y));
+            if p < q {
+                x
+            } else if q >= least * least * p {
+                y
+            } else {
+                Cpx { re: x.re * least, im: x.im * least }
+            }
+        });
+    }
+
+    /// Where little of the sound at `at..` of the window is left in `voices_new`,
+    /// that little is mostly music the network was not sure about: turns it down
+    /// further. What kept at least `SURE` of its level stays as it is.
+    fn doubt(&mut self, from: usize, at: usize) {
+        self.voices_two.clear();
+        self.voices_two.extend_from_slice(&self.hist[at..]);
+        self.join(from, |x, all| {
+            let g = (size(x) / (size(all) * SURE * SURE).max(1e-20)).sqrt().min(1.0);
+            Cpx { re: x.re * g, im: x.im * g }
+        });
+    }
+
+    /// Joins `voices_new` and `voices_two` into `voices_new` with `pick`, at every
+    /// moment and frequency, from sample `from` on.
+    fn join(&mut self, from: usize, pick: impl Fn(Cpx, Cpx) -> Cpx) {
         let (a, b) = (&mut self.voices_new, &self.voices_two);
         let len = a.len();
         let mut sum = vec![[0.0f32; 3]; len - from];
@@ -362,16 +400,7 @@ impl Remover {
             for k in 0..=N / 2 {
                 let j = (N - k) % N;
                 let (x, y) = (split([za[k], za[j]]), split([zb[k], zb[j]]));
-                let size = |v: Cpx| v.re * v.re + v.im * v.im;
-                [za[k], za[j]] = join(std::array::from_fn(|c| {
-                    if size(x[c]) < size(y[c]) {
-                        x[c]
-                    } else if size(y[c]) >= least * least * size(x[c]) {
-                        y[c]
-                    } else {
-                        Cpx { re: x[c].re * least, im: x[c].im * least }
-                    }
-                }));
+                [za[k], za[j]] = join(std::array::from_fn(|c| pick(x[c], y[c])));
             }
             self.fft.inverse(&mut za);
             for i in 0..N {
@@ -529,6 +558,24 @@ mod tests {
         let x = [Cpx { re: 0.3, im: -0.7 }, Cpx { re: 1.1, im: 0.2 }];
         let y = join(split(x));
         assert!(x.iter().zip(y).all(|(a, b)| (a.re - b.re).abs() < 1e-6 && (a.im - b.im).abs() < 1e-6));
+    }
+
+    #[test]
+    fn doubtful_sounds_get_quieter() {
+        let mut r = remover(Config::live());
+        let tone = |i: usize, f: f32| (i as f32 * f).sin() * 0.5;
+        let n = 20 * HOP;
+        let at = r.hist.len() - n;
+        // The network kept nearly all of the low tone and a tenth of the high one.
+        for i in 0..n {
+            r.hist[at + i] = [tone(i, 0.05) + tone(i, 0.5), 0.0];
+        }
+        r.voices_new = (0..n).map(|i| [0.9 * tone(i, 0.05) + 0.1 * tone(i, 0.5), 0.0]).collect();
+        r.doubt(4 * HOP, at);
+        for (i, v) in r.voices_new.iter().enumerate().take(n - 2 * HOP).skip(5 * HOP) {
+            let want = 0.9 * tone(i, 0.05) + 0.1 * (0.1 / SURE) * tone(i, 0.5);
+            assert!((v[0] - want).abs() < 0.01 && v[1].abs() < 0.01, "sample {i}: {v:?}, not {want}");
+        }
     }
 
     #[test]
