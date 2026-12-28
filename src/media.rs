@@ -158,7 +158,8 @@ mod tests {
 
     #[test]
     fn names_results_sensibly() {
-        let n = |i: &str, v| output_name(Path::new(i), v).to_string_lossy().into_owned();
+        // Windows puts its own sign between folders.
+        let n = |i: &str, v| output_name(Path::new(i), v).to_string_lossy().replace('\\', "/");
         assert_eq!(n("/a/talk.mp4", true), "/a/talk.nomusic.mp4");
         assert_eq!(n("/a/talk.avi", true), "/a/talk.nomusic.mkv");
         assert_eq!(n("song.MP3", false), "song.nomusic.mp3");

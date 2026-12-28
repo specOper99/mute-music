@@ -228,7 +228,7 @@ impl Load {
                 eprintln!("The computer is busy: using a lighter setting for a while.");
             }
             self.since = Instant::now();
-        } else if light && share < 0.5 && self.since.elapsed() > self.retry {
+        } else if light && share < 0.5 && self.since.elapsed() >= self.retry {
             (cfg.size, cfg.more_sounds, cfg.strong) = (self.wanted.size, self.wanted.more_sounds, self.wanted.strong);
             // If it is still too much, wait longer the next time.
             self.retry = (self.retry * 2).min(Duration::from_secs(600));

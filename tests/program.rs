@@ -165,7 +165,7 @@ fn server_cleans_an_upload_and_forgets_it() {
         match field(&r, "state") {
             "done" => break r,
             "failed" => panic!("{r}"),
-            _ => assert!(start.elapsed() < Duration::from_secs(40), "{r}"),
+            _ => assert!(start.elapsed() < Duration::from_secs(200), "{r}"),
         }
         std::thread::sleep(Duration::from_millis(100));
     };

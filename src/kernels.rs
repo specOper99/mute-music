@@ -60,6 +60,32 @@ fn cpu_level() -> u8 {
     })
 }
 
+/// Defines `pub fn $name(args)` that runs `$body` with the widest [`Lane`].
+macro_rules! by_lane {
+    ($(#[$m:meta])* $name:ident = $body:ident ( $($a:ident : $t:ty),* )) => {
+        $(#[$m])*
+        pub fn $name($($a: $t),*) {
+            #[cfg(target_arch = "x86_64")]
+            {
+                #[target_feature(enable = "avx512f")]
+                unsafe fn v4($($a: $t),*) { $body::<x86::Avx512>($($a),*) }
+                #[target_feature(enable = "avx2,fma")]
+                unsafe fn v3($($a: $t),*) { $body::<x86::Avx2>($($a),*) }
+                // SAFETY: the required CPU features were detected.
+                match cpu_level() {
+                    2 => return unsafe { v4($($a),*) },
+                    1 => return unsafe { v3($($a),*) },
+                    _ => {}
+                }
+            }
+            #[cfg(target_arch = "aarch64")]
+            $body::<arm::Neon>($($a),*);
+            #[cfg(not(target_arch = "aarch64"))]
+            $body::<[f32; NR]>($($a),*)
+        }
+    };
+}
+
 /// Packs an `m x n` matrix given by `get(row, col)` into column panels.
 pub fn pack(m: usize, n: usize, out: &mut Vec<f32>, get: impl Fn(usize, usize) -> f32) {
     out.clear();
@@ -196,55 +222,54 @@ pub fn pack_mix(m: usize, n: usize, get: impl Fn(usize, usize) -> f32) -> Vec<f3
 
 
 #[inline(always)]
-fn mix_body<const F: bool, const MR: usize>(
+fn mix_body<L: Lane>(
     x: &[f32], c: usize, m: usize, w: &[f32], n: usize, k: &[f32], b: &[f32], plus: &[f32], out: &mut [f32],
 ) {
-    const R: usize = 6;
+    const R: usize = MIX / 2;
     assert!(c.is_multiple_of(NR) && (plus.is_empty() || plus.len() >= n * c));
     assert!(x.len() >= m * c && out.len() >= n * c && w.len() >= m * n.next_multiple_of(MIX));
+    assert!(k.len() >= c && b.len() >= c);
     for from in (0..m).step_by(MIX_PART) {
         let (len, last) = ((m - from).min(MIX_PART), from + MIX_PART >= m);
         for row in (0..n).step_by(R) {
-            let w = &w[(row / MIX * m + from) * MIX + row % MIX..];
             let rows = R.min(n - row);
             for p in (0..c).step_by(NR) {
-                let x = &x[from * c + p..];
-                let mut acc = [[0f32; NR]; R];
-                if from > 0 {
-                    for (r, acc) in acc.iter_mut().enumerate().take(rows) {
-                        acc.copy_from_slice(&out[(row + r) * c + p..][..NR]);
-                    }
-                }
-                for (x, w) in x.chunks(c).zip(w.chunks(MIX)).take(len) {
-                    let (x, w): (&[f32; NR], &[f32; R]) = (x[..NR].try_into().unwrap(), w[..R].try_into().unwrap());
-                    for r in 0..R {
-                        for j in 0..NR {
-                            acc[r][j] = fma::<F>(x[j], w[r], acc[r][j]);
+                // SAFETY: every index is within the lengths checked above.
+                unsafe {
+                    let mut acc = [L::all(0.0); R];
+                    if from > 0 {
+                        for (r, acc) in acc.iter_mut().enumerate().take(rows) {
+                            *acc = L::load(out.as_ptr().add((row + r) * c + p));
                         }
                     }
-                }
-                let (k, b): (&[f32; NR], &[f32; NR]) = (k[p..][..NR].try_into().unwrap(), b[p..][..NR].try_into().unwrap());
-                for (r, acc) in acc.iter().enumerate().take(rows) {
-                    let o: &mut [f32; NR] = (&mut out[(row + r) * c + p..][..NR]).try_into().unwrap();
-                    if !last {
-                        *o = *acc;
-                        continue;
-                    }
-                    for j in 0..NR {
-                        o[j] = fma::<F>(acc[j], k[j], b[j]).max(0.0);
-                    }
-                    if let Some(plus) = plus.get((row + r) * c + p..) {
-                        for (o, plus) in o.iter_mut().zip(plus) {
-                            *o += plus;
+                    let mut w = w.as_ptr().add((row / MIX * m + from) * MIX + row % MIX);
+                    let mut x = x.as_ptr().add(from * c + p);
+                    for _ in 0..len {
+                        let v = L::load(x);
+                        for (r, acc) in acc.iter_mut().enumerate() {
+                            *acc = v.times_plus(L::all(*w.add(r)), *acc);
                         }
+                        w = w.wrapping_add(MIX);
+                        x = x.wrapping_add(c);
+                    }
+                    let (k, b) = (L::load(k.as_ptr().add(p)), L::load(b.as_ptr().add(p)));
+                    for (r, acc) in acc.iter().enumerate().take(rows) {
+                        let at = (row + r) * c + p;
+                        let mut v = *acc;
+                        if last {
+                            v = v.times_plus(k, b).positive();
+                            if !plus.is_empty() {
+                                v = v.plus(L::load(plus.as_ptr().add(at)));
+                            }
+                        }
+                        v.store(out.as_mut_ptr().add(at));
                     }
                 }
             }
         }
     }
 }
-multiversion!(mix_auto = mix_body(x: &[f32], c: usize, m: usize, w: &[f32], n: usize, k: &[f32], b: &[f32], plus: &[f32], out: &mut [f32])
-);
+by_lane!(mix_lanes = mix_body(x: &[f32], c: usize, m: usize, w: &[f32], n: usize, k: &[f32], b: &[f32], plus: &[f32], out: &mut [f32]));
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f")]
@@ -305,7 +330,7 @@ pub fn mix(x: &[f32], c: usize, m: usize, w: &[f32], n: usize, k: &[f32], b: &[f
         // SAFETY: AVX-512 was detected.
         return unsafe { mix512(x, c, m, w, n, k, b, plus, out) };
     }
-    mix_auto(x, c, m, w, n, k, b, plus, out)
+    mix_lanes(x, c, m, w, n, k, b, plus, out)
 }
 
 // Winograd's way to do 3 x 3 filters: squares of 6 x 6 inputs are changed so that
@@ -376,7 +401,7 @@ impl Lane for [f32; NR] {
     }
     #[inline(always)]
     fn times_plus(mut self, k: Self, o: Self) -> Self {
-        (0..NR).for_each(|i| self[i] = fma::<{ cfg!(target_arch = "aarch64") }>(self[i], k[i], o[i]));
+        (0..NR).for_each(|i| self[i] = self[i] * k[i] + o[i]);
         self
     }
     #[inline(always)]
@@ -466,27 +491,59 @@ mod x86 {
     }
 }
 
-/// Defines `pub fn $name(args)` that runs `$body` with the widest [`Lane`].
-macro_rules! by_lane {
-    ($(#[$m:meta])* $name:ident = $body:ident ( $($a:ident : $t:ty),* )) => {
-        $(#[$m])*
-        pub fn $name($($a: $t),*) {
-            #[cfg(target_arch = "x86_64")]
-            {
-                #[target_feature(enable = "avx512f")]
-                unsafe fn v4($($a: $t),*) { $body::<x86::Avx512>($($a),*) }
-                #[target_feature(enable = "avx2,fma")]
-                unsafe fn v3($($a: $t),*) { $body::<x86::Avx2>($($a),*) }
-                // SAFETY: the required CPU features were detected.
-                match cpu_level() {
-                    2 => return unsafe { v4($($a),*) },
-                    1 => return unsafe { v3($($a),*) },
-                    _ => {}
-                }
-            }
-            $body::<[f32; NR]>($($a),*)
+#[cfg(target_arch = "aarch64")]
+mod arm {
+    use super::Lane;
+    use std::arch::aarch64::*;
+
+    /// Every 64-bit ARM processor has these instructions.
+    #[derive(Clone, Copy)]
+    pub struct Neon([float32x4_t; 4]);
+
+    // SAFETY of the arithmetic: see above.
+    impl Lane for Neon {
+        #[inline(always)]
+        unsafe fn load(p: *const f32) -> Self {
+            unsafe { Neon([vld1q_f32(p), vld1q_f32(p.add(4)), vld1q_f32(p.add(8)), vld1q_f32(p.add(12))]) }
         }
-    };
+        #[inline(always)]
+        unsafe fn store(self, p: *mut f32) {
+            let [a, b, c, d] = self.0;
+            unsafe {
+                vst1q_f32(p, a);
+                vst1q_f32(p.add(4), b);
+                vst1q_f32(p.add(8), c);
+                vst1q_f32(p.add(12), d);
+            }
+        }
+        #[inline(always)]
+        fn all(v: f32) -> Self {
+            unsafe { Neon([vdupq_n_f32(v); 4]) }
+        }
+        #[inline(always)]
+        fn plus(self, o: Self) -> Self {
+            let ([a, b, c, d], [e, f, g, h]) = (self.0, o.0);
+            unsafe { Neon([vaddq_f32(a, e), vaddq_f32(b, f), vaddq_f32(c, g), vaddq_f32(d, h)]) }
+        }
+        #[inline(always)]
+        fn minus(self, o: Self) -> Self {
+            let ([a, b, c, d], [e, f, g, h]) = (self.0, o.0);
+            unsafe { Neon([vsubq_f32(a, e), vsubq_f32(b, f), vsubq_f32(c, g), vsubq_f32(d, h)]) }
+        }
+        #[inline(always)]
+        fn times_plus(self, k: Self, o: Self) -> Self {
+            let ([a, b, c, d], [e, f, g, h], [i, j, k, l]) = (self.0, k.0, o.0);
+            unsafe { Neon([vfmaq_f32(i, a, e), vfmaq_f32(j, b, f), vfmaq_f32(k, c, g), vfmaq_f32(l, d, h)]) }
+        }
+        #[inline(always)]
+        fn positive(self) -> Self {
+            let [a, b, c, d] = self.0;
+            unsafe {
+                let zero = vdupq_n_f32(0.0);
+                Neon([vmaxq_f32(a, zero), vmaxq_f32(b, zero), vmaxq_f32(c, zero), vmaxq_f32(d, zero)])
+            }
+        }
+    }
 }
 
 #[inline(always)]
