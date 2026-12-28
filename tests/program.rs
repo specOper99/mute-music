@@ -100,7 +100,8 @@ impl Server {
     fn ask(&self, head: &str, body: &[u8]) -> (u16, Vec<u8>) {
         let mut s = TcpStream::connect(&self.1).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-        s.write_all(format!("{head}\r\nHost: x\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes()).unwrap();
+        let host = if head.contains("\r\nHost:") { "" } else { "\r\nHost: x" };
+        s.write_all(format!("{head}{host}\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes()).unwrap();
         let _ = s.write_all(body);
         let mut r = BufReader::new(s);
         let (mut status, mut len, mut line) = (0, 0, String::new());
@@ -179,4 +180,38 @@ fn server_cleans_an_upload_and_forgets_it() {
     let port = s.1.rsplit(':').next().unwrap();
     let left = std::fs::read_dir(d.join(format!("mute-music/serve-{port}"))).unwrap().count();
     assert_eq!(left, 0, "uploaded files must be deleted");
+}
+
+/// The app waits in the background, remembers what was chosen, and runs only once.
+#[test]
+fn app_stays_and_runs_only_once() {
+    let d = temp("app");
+    let command = || {
+        let mut c = Command::new(EXE);
+        // Not on the taskbar of whoever runs the tests.
+        c.args(["app", "--hidden", "--port", "0", "--threads", "2"]).env("XDG_CONFIG_HOME", &d).env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent");
+        c
+    };
+    let mut c = command().stdout(Stdio::piped()).spawn().unwrap();
+    let mut line = String::new();
+    BufReader::new(c.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let address = line.trim().split("http://").nth(1).unwrap().trim_end_matches('/').to_string();
+    let mut app = Server(c, address);
+    let ask = |app: &Server, what: &str| app.json(&format!("{what} {OK}\r\nHost: {}", app.1), b"");
+
+    assert_eq!(app.ask("GET /api/app HTTP/1.1", b"").0, 403, "another name for this computer must not work");
+    assert_eq!(app.ask(&format!("POST /api/app/quit HTTP/1.1\r\nHost: {}", app.1), b"").0, 403, "other websites must not get in");
+    let (code, r) = ask(&app, "POST /api/app?quality=small&keep=20&delay=2&lang=ar");
+    assert_eq!((code, field(&r, "quality"), field(&r, "lang"), field(&r, "state")), (200, "small", "ar", "off"), "{r}");
+    let again = command().output().unwrap();
+    assert!(String::from_utf8_lossy(&again.stdout).contains("already running"));
+
+    assert_eq!(ask(&app, "POST /api/app/quit").0, 200);
+    let start = Instant::now();
+    while app.0.try_wait().unwrap().is_none() {
+        assert!(start.elapsed() < Duration::from_secs(20), "the app does not end");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let kept = std::fs::read_to_string(d.join("mute-music/settings")).unwrap();
+    assert!(kept.contains("quality=small") && kept.contains("keep=20") && kept.contains("lang=ar"), "{kept}");
 }

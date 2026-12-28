@@ -18,14 +18,36 @@ button.go,.btn.go{background:var(--go);border-color:var(--go);color:var(--on)}bu
 ul{list-style:none;padding:0;margin:0}li{border-top:1px solid var(--line);padding:1rem 0 .25rem;margin-top:1rem}
 .row{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}.name{flex:1 1 9rem;overflow-wrap:anywhere;font-weight:600}
 progress{width:100%;height:.5rem;accent-color:var(--go);margin:.6rem 0}video,audio,canvas{width:100%;border-radius:10px;margin-top:.75rem}canvas{background:#000}
-.err{color:var(--bad)}label.range{display:flex;gap:.75rem;align-items:center;margin-top:1.25rem}label.check{display:flex;gap:.6rem;align-items:center;margin-top:.6rem}input[type=checkbox]{width:1.15rem;height:1.15rem;flex:none;accent-color:var(--go)}input[type=range]{flex:1;accent-color:var(--go)}select{flex:1;min-width:0;font:inherit;padding:.4rem}output{min-width:3.2em;text-align:right;font-variant-numeric:tabular-nums}
+.err{color:var(--bad)}label.range{display:grid;grid-template-columns:minmax(6rem,9rem) 1fr auto;gap:.75rem;align-items:center;margin-top:1.1rem}label.range select{grid-column:2/-1}label.check{display:flex;gap:.6rem;align-items:center;margin-top:.6rem}input[type=checkbox]{width:1.15rem;height:1.15rem;flex:none;accent-color:var(--go)}input[type=range]{flex:1;accent-color:var(--go)}select{flex:1;min-width:0;font:inherit;padding:.4rem}output{min-width:3.2em;text-align:right;font-variant-numeric:tabular-nums}
 video.tap{position:fixed;right:0;bottom:0;width:2px;height:2px;margin:0;border-radius:0;pointer-events:none}.what:empty,[hidden]{display:none!important}
+.hero{text-align:center;padding:2rem 1.25rem}.hero #state{font-size:1.35rem;font-weight:700;color:var(--ink);margin:1rem 0 .1rem}.hero #note{min-height:1.5em;margin:0}
+#power{width:9.5rem;height:9.5rem;border-radius:50%;border:0;padding:0;background:var(--line);color:var(--soft);transition:background .25s,color .25s,box-shadow .25s;display:inline-grid;place-items:center}
+#power svg{width:4.6rem;height:4.6rem}#power[aria-checked=true]{background:var(--go);color:var(--on);box-shadow:0 0 0 .7rem color-mix(in srgb,var(--go) 18%,transparent)}
+#power.wait{animation:wait 1.4s ease-in-out infinite alternate}@keyframes wait{to{opacity:.55}}@media(prefers-reduced-motion:reduce){#power,#power.wait{transition:none;animation:none}}
+header{display:flex;gap:1rem;align-items:start;justify-content:space-between}header button{padding:.3rem .8rem}
+select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:.45rem .6rem;max-width:100%}input[type=range]{accent-color:var(--go)}
+fieldset{border:0;padding:0;margin:0}legend{font-weight:700;padding:0}.foot{margin-top:2rem;text-align:center;font-size:.95rem}
 </style>
 <main>
-<h1>Mute Music</h1>
+<header><h1>Mute Music</h1><button id="lang" lang="ar">العربية</button></header>
 <p>Removes music. Keeps voices and other sounds. Everything is processed on the computer running this page.</p>
-<label class="range">Music left in<input id="keep" type="range" min="0" max="100" value="0"><output id="keepOut">0 %</output></label>
+
+<section class="hero" id="app" hidden>
+<button id="power" role="switch" aria-checked="false" aria-label="Remove music from everything this computer plays"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M8 13v6M13 9v14M18 12v8M23 14v4" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
+<p id="state" role="status"></p><p id="note"></p>
+</section>
+
+<section aria-labelledby="h-set">
+<h2 id="h-set">Settings</h2>
+<label class="range">Quality<select id="quality"><option value="small">Light, for slower computers</option><option value="normal" selected>Normal</option><option value="strong">Strong, voices only, needs a good graphics chip</option></select></label>
 <label class="range">What to keep<select id="sounds"><option value="all">Voices and other sounds</option><option value="more">Voices and more of the other sounds (lets more music through)</option><option value="voices">Voices only (lets the least music through)</option><option value="nosinging">Speech and other sounds, no singing</option></select></label>
+<label class="range">Music left in<input id="keep" type="range" min="0" max="100" value="0"><output id="keepOut" dir="ltr">0 %</output></label>
+<div id="more" hidden>
+<label class="range" id="delayRow">Delay<select id="delay"><option value="1">1 second</option><option value="2">2 seconds, cleaner</option><option value="4">4 seconds, cleanest</option></select></label>
+<label class="check"><input type="checkbox" id="login"><span>Start with the computer</span></label>
+<p style="margin:1rem 0 0">Closing this window does not stop the app. It stays in the taskbar. <button id="quit">Quit the app</button></p>
+</div>
+</section>
 
 <section aria-labelledby="h-files">
 <h2 id="h-files">Clean a file</h2>
@@ -40,15 +62,101 @@ video.tap{position:fixed;right:0;bottom:0;width:2px;height:2px;margin:0;border-r
 <div class="row"><button class="go" id="start">Choose a tab</button><button id="stop" hidden>Stop</button><button id="full" hidden>Full screen</button><span id="say" role="status"></span></div>
 <canvas id="view" hidden></canvas>
 </section>
+<p class="foot"><span lang="ar" dir="rtl">﴿ الَّذِينَ يَسْتَمِعُونَ الْقَوْلَ فَيَتَّبِعُونَ أَحْسَنَهُ ﴾</span><br><span>Those who listen to the word and follow the best of it. Quran 39:18</span></p>
 </main>
 <script>
 "use strict";
 const $ = id => document.getElementById(id), H = {"X-Mute-Music": "1"};
+// ---- words
+const AR = {
+  "Mute Music": "كتم الموسيقى",
+  "Removes music. Keeps voices and other sounds. Everything is processed on the computer running this page.": "يزيل الموسيقى ويبقي الأصوات البشرية وسائر الأصوات. تتم المعالجة كلها على الحاسوب الذي يشغّل هذه الصفحة.",
+  "Settings": "الإعدادات", "Quality": "الجودة", "Light, for slower computers": "خفيفة، للأجهزة الأبطأ", "Normal": "عادية",
+  "Strong, voices only, needs a good graphics chip": "قوية، للأصوات البشرية فقط، وتحتاج معالج رسوم جيدًا",
+  "What to keep": "ما الذي يبقى", "Voices and other sounds": "الأصوات البشرية وسائر الأصوات",
+  "Voices and more of the other sounds (lets more music through)": "الأصوات البشرية والمزيد من سائر الأصوات (تتسرب موسيقى أكثر)",
+  "Voices only (lets the least music through)": "الأصوات البشرية فقط (أقل تسرب للموسيقى)", "Speech and other sounds, no singing": "الكلام وسائر الأصوات، بلا غناء",
+  "Music left in": "ما يبقى من الموسيقى", "Delay": "التأخير", "1 second": "ثانية واحدة", "2 seconds, cleaner": "ثانيتان، أنقى", "4 seconds, cleanest": "أربع ثوانٍ، الأنقى",
+  "Start with the computer": "التشغيل مع بدء الحاسوب", "Closing this window does not stop the app. It stays in the taskbar.": "إغلاق هذه النافذة لا يوقف التطبيق، فهو يبقى في شريط المهام.",
+  "Quit the app": "إنهاء التطبيق", "Clean a file": "تنقية ملف", "Audio or video. The picture is not changed.": "صوت أو فيديو، والصورة لا تتغير.",
+  "Choose files": "اختر ملفات", "or drop them here": "أو أفلتها هنا", "Listen to a browser tab": "الاستماع إلى لسان في المتصفح",
+  "Pick a tab and turn on “share tab audio”. You hear it here without the music, and see its picture in step with the sound.": "اختر لسانًا وفعّل «مشاركة صوت اللسان»، فتسمعه هنا بلا موسيقى وترى صورته متزامنة مع الصوت.",
+  "Choose a tab": "اختر لسانًا", "Stop": "إيقاف", "Full screen": "ملء الشاشة", "Those who listen to the word and follow the best of it. Quran 39:18": "سورة الزمر، الآية ١٨",
+  "Music is off. Voices are on.": "الموسيقى مكتومة، والأصوات مسموعة.", "Getting ready…": "جارٍ التحضير…", "Everything plays as usual": "كل شيء يعمل كالمعتاد",
+  "Press to remove music from everything this computer plays": "اضغط لإزالة الموسيقى من كل ما يشغّله هذا الحاسوب", "That did not work": "لم ينجح ذلك", "The app has ended. You can close this window.": "انتهى التطبيق، ويمكنك إغلاق هذه النافذة.",
+  "Sound arrives {0} s late; players shift the picture to match if they can.": "يتأخر الصوت {0} ثانية، ويؤخر المشغّل الصورة لتطابقه إن استطاع.",
+  "The strong model is not installed; the README explains how to get it.": "النموذج القوي غير مثبت، ويشرح ملف README طريقة الحصول عليه.",
+  "Uploading": "جارٍ الرفع", "Waiting": "في الانتظار", "Removing music {0} %": "إزالة الموسيقى {0} %", "Save": "حفظ", "Remove": "حذف",
+  "The upload was interrupted.": "انقطع الرفع.", "The upload failed.": "فشل الرفع.", "The server did not answer properly.": "لم يستجب الخادم كما ينبغي.",
+  "This browser cannot share tab audio. Use Chrome or Edge on a computer.": "لا يستطيع هذا المتصفح مشاركة صوت اللسان. استخدم Chrome أو Edge على حاسوب.",
+  "Needs https, or open this page on the computer that runs it.": "يلزم اتصال https، أو افتح الصفحة على الحاسوب الذي يشغّلها.",
+  "No sound was shared. Try again and turn on “share tab audio”.": "لم تتم مشاركة أي صوت. أعد المحاولة وفعّل «مشاركة صوت اللسان».",
+  "Listening, {0} s behind the tab.": "تستمع الآن، متأخرًا {0} ثانية عن اللسان.", "The sound is breaking up; this computer or the network is too slow.": "الصوت يتقطع؛ هذا الحاسوب أو الشبكة أبطأ من اللازم.", "No tab was chosen.": "لم يُختر أي لسان.",
+  "Remove music from everything this computer plays": "إزالة الموسيقى من كل ما يشغّله هذا الحاسوب"
+};
+let lang = localStorage.lang || (navigator.language.startsWith("ar") ? "ar" : "en");
+const t = (s, v) => ((lang == "ar" && AR[s]) || s).replace("{0}", v);
+function speak(to) {
+  lang = localStorage.lang = to;
+  document.documentElement.lang = to; document.documentElement.dir = to == "ar" ? "rtl" : "ltr";
+  $("lang").textContent = to == "ar" ? "English" : "العربية"; $("lang").lang = to == "ar" ? "en" : "ar";
+  const w = document.createTreeWalker(document.querySelector("main"), NodeFilter.SHOW_TEXT);
+  for (let n; n = w.nextNode();) {
+    n.en ??= n.data.trim();
+    if (AR[n.en]) n.data = n.data.replace(n.data.trim(), t(n.en));
+  }
+  $("power").setAttribute("aria-label", t("Remove music from everything this computer plays"));
+}
+
+// ---- the app: a switch for everything the computer plays
+let app = null;
+async function tell(path, method = "POST") { show(await (await call(method, "api/app" + path)).json()); }
+function show(a) {
+  const first = !app; app = a;
+  if (first) {
+    if (!a.lang) tell("?lang=" + lang).catch(() => {});
+    else if (a.lang != lang) speak(a.lang);
+    $("quality").value = a.quality; $("sounds").value = a.sounds; $("keep").value = a.keep; $("keepOut").textContent = a.keep + " %"; $("delay").value = a.delay;
+    $("app").hidden = $("delayRow").hidden = !a.live; $("more").hidden = false;
+    $("quality").querySelector("[value=strong]").disabled = !a.strong; $("quality").title = a.strong ? "" : t("The strong model is not installed; the README explains how to get it.");
+  }
+  $("sounds").disabled = $("quality").value == "strong";
+  $("login").checked = a.login;
+  $("power").setAttribute("aria-checked", a.on); $("power").classList.toggle("wait", a.state == "starting");
+  const late = /Delay ([\d.]+)/.exec(a.note);
+  const [head, note] = {
+    on: ["Music is off. Voices are on.", late && t("Sound arrives {0} s late; players shift the picture to match if they can.", late[1])],
+    starting: ["Getting ready…", ""], failed: ["That did not work", a.note],
+    off: ["Everything plays as usual", t("Press to remove music from everything this computer plays")]
+  }[a.state];
+  if ($("state").textContent != t(head)) $("state").textContent = t(head);
+  $("note").textContent = note || ""; $("note").className = a.state == "failed" ? "err" : "";
+}
+const wrong = e => { $("note").textContent = e.message; $("note").className = "err"; };
+$("power").onclick = () => tell("?on=" + (app.on ? 0 : 1)).catch(wrong);
+$("lang").onclick = () => { speak(lang == "ar" ? "en" : "ar"); if (app) tell("?lang=" + lang).catch(wrong); };
+$("login").onchange = e => tell("/login?on=" + (e.target.checked ? 1 : 0)).catch(wrong);
+$("quit").onclick = async () => { await tell("/quit").catch(() => {}); app = null; document.querySelector("main").innerHTML = "<h1></h1>"; document.querySelector("h1").textContent = t("The app has ended. You can close this window."); };
 $("keep").oninput = e => $("keepOut").textContent = e.target.value + " %";
-const wish = () => "keep=" + $("keep").value + "&sounds=" + $("sounds").value;
+const wish = () => "keep=" + $("keep").value + "&sounds=" + $("sounds").value + "&quality=" + $("quality").value;
+for (const id of ["quality", "sounds", "keep", "delay"]) $(id).onchange = () => {
+  $("sounds").disabled = $("quality").value == "strong";
+  if (app) tell("?" + wish() + "&delay=" + $("delay").value).catch(wrong);
+};
+speak(lang);
+(async () => {
+  const r = await fetch("api/app").catch(() => null);
+  if (!r?.ok) return;
+  show(await r.json());
+  for (;;) {
+    await new Promise(f => setTimeout(f, document.hidden ? 3000 : 700));
+    if (!app) return;
+    await tell("", "GET").catch(() => { $("state").textContent = t("The server did not answer properly."); });
+  }
+})();
 async function call(method, path, body) {
   const r = await fetch(path, {method, headers: H, body});
-  if (!r.ok) throw Error((await r.json().catch(() => ({}))).error || "The server did not answer properly.");
+  if (!r.ok) throw Error((await r.json().catch(() => ({}))).error || t("The server did not answer properly."));
   return r;
 }
 
@@ -59,6 +167,7 @@ function add(file) {
   const [name, what, save, del] = li.querySelector(".row").children, bar = li.querySelector("progress");
   name.textContent = file.name; bar.setAttribute("aria-label", "Progress for " + file.name);
   del.setAttribute("aria-label", "Remove " + file.name);
+  save.textContent = t("Save"); del.textContent = t("Remove");
   $("jobs").prepend(li);
   let id, gone = false;
   const up = new XMLHttpRequest();
@@ -67,11 +176,11 @@ function add(file) {
   up.open("POST", "api/jobs?" + wish());
   up.setRequestHeader("X-Mute-Music", "1");
   up.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
-  up.upload.onprogress = e => { what.textContent = "Uploading"; bar.value = e.loaded / e.total; };
-  up.onerror = () => fail("The upload was interrupted.");
+  up.upload.onprogress = e => { what.textContent = t("Uploading"); bar.value = e.loaded / e.total; };
+  up.onerror = () => fail(t("The upload was interrupted."));
   up.onload = async () => {
     let r = {}; try { r = JSON.parse(up.responseText); } catch {}
-    if (up.status != 201) return fail(r.error || "The upload failed.");
+    if (up.status != 201) return fail(r.error || t("The upload failed."));
     id = r.id;
     if (gone) return call("DELETE", "api/jobs/" + id).catch(() => {});
     for (let misses = 0; !gone;) {
@@ -86,7 +195,7 @@ function add(file) {
         m.controls = true; m.preload = "metadata"; m.src = "api/jobs/" + id + "/file"; li.append(m);
         return;
       }
-      what.textContent = j.state == "waiting" ? "Waiting" : "Removing music " + Math.round(j.progress * 100) + " %";
+      what.textContent = j.state == "waiting" ? t("Waiting") : t("Removing music {0} %", Math.round(j.progress * 100));
       bar.value = j.progress;
       await new Promise(f => setTimeout(f, 400));
     }
@@ -131,10 +240,10 @@ registerProcessor("play", class extends AudioWorkletProcessor {
   }
 });`;
 let live = null;
-const say = (t, bad) => { $("say").textContent = t; $("say").className = bad ? "err" : ""; };
+const say = (m, bad) => { $("say").textContent = m; $("say").className = bad ? "err" : ""; };
 if (!navigator.mediaDevices?.getDisplayMedia || !window.AudioWorkletNode) {
   $("start").disabled = true;
-  say(isSecureContext ? "This browser cannot share tab audio. Use Chrome or Edge on a computer." : "Needs https, or open this page on the computer that runs it.");
+  say(t(isSecureContext ? "This browser cannot share tab audio. Use Chrome or Edge on a computer." : "Needs https, or open this page on the computer that runs it."));
 }
 async function start() {
   // Stay on this page; a page in the background gets one frame a second.
@@ -148,7 +257,7 @@ async function start() {
   });
   const me = live = {media, on: true};
   try {
-    if (!media.getAudioTracks().length) throw Error("No sound was shared. Try again and turn on “share tab audio”.");
+    if (!media.getAudioTracks().length) throw Error(t("No sound was shared. Try again and turn on “share tab audio”."));
     const s = me.session = await (await call("POST", "api/stream?" + wish())).json();
     const ctx = me.ctx = new AudioContext({sampleRate: s.rate});
     const url = URL.createObjectURL(new Blob([WORKLET], {type: "text/javascript"}));
@@ -180,8 +289,8 @@ async function start() {
     picture(me);
     $("start").hidden = true; $("stop").hidden = $("full").hidden = $("view").hidden = false;
     $("stop").focus();
-    const tell = () => me.on && say("Listening, " + me.lag().toFixed(1) + " s behind the tab." + (me.gaps > 3 ? " The sound is breaking up; this computer or the network is too slow." : ""));
-    tell(); me.timer = setInterval(tell, 2000);
+    const report = () => me.on && say(t("Listening, {0} s behind the tab.", me.lag().toFixed(1)) + (me.gaps > 3 ? " " + t("The sound is breaking up; this computer or the network is too slow.") : ""));
+    report(); me.timer = setInterval(report, 2000);
   } catch (e) { stop(); throw e; }
 }
 // Shows the tab's picture as late as its sound. Frames wait in canvases that
@@ -224,7 +333,7 @@ function stop() {
 }
 $("start").onclick = async () => {
   $("start").disabled = true; say("");
-  try { await start(); } catch (e) { say(e.name == "NotAllowedError" ? "No tab was chosen." : e.message, true); }
+  try { await start(); } catch (e) { say(e.name == "NotAllowedError" ? t("No tab was chosen.") : e.message, true); }
   $("start").disabled = false;
 };
 $("stop").onclick = () => { stop(); $("start").focus(); };

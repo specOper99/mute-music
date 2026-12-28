@@ -3,10 +3,12 @@
 
 #[cfg(target_os = "linux")]
 mod live;
+mod app;
 mod media;
 mod opts;
 mod pace;
 mod serve;
+mod tray;
 
 use mute_music::{
     pool::Pool,
@@ -16,8 +18,8 @@ use mute_music::{
 };
 use opts::Opts;
 use std::io::{self, IsTerminal, Read, Write};
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 pub type Res<T> = Result<T, Box<dyn std::error::Error>>;
@@ -31,6 +33,7 @@ fn main() {
         }
     };
     let r = match o.command.as_str() {
+        "app" => app::run(&o),
         "live" => live(&o),
         "clean" => clean(&o),
         "serve" => serve::run(&o),
@@ -40,6 +43,8 @@ fn main() {
             println!("mute-music {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
+        // Opened with a double click rather than from a terminal.
+        "" if app::double_clicked() => app::run(&o),
         "help" | "" => {
             print!("{}", opts::HELP);
             Ok(())
@@ -57,24 +62,36 @@ fn main() {
 pub struct Engine {
     nets: Arc<Nets>,
     pool: Arc<Pool>,
+    /// File of the strong model, and whether it could be loaded.
+    strong: PathBuf,
+    loaded: Arc<OnceLock<Result<(), String>>>,
 }
 
 impl Engine {
     pub fn new(threads: usize) -> Engine {
-        Engine { nets: Arc::new(Nets::default()), pool: Arc::new(Pool::new(threads)) }
+        Engine { nets: Arc::new(Nets::default()), pool: Arc::new(Pool::new(threads)), strong: PathBuf::new(), loaded: Arc::default() }
     }
 
     /// With the strong model, if the options ask for it.
     pub fn open(o: &Opts) -> Res<Engine> {
-        let e = Engine::new(o.threads);
+        let e = Engine { strong: o.strong.clone(), ..Engine::new(o.threads) };
         if o.cfg.strong {
-            let file = std::fs::read(&o.strong)
-                .map_err(|e| format!("cannot read the strong model at {} ({e}). See README.md for how to get it", o.strong.display()))?;
-            let s = Strong::new(&file).map_err(|e| format!("--strong does not work here: {e}"))?;
-            eprintln!("The strong model runs on {}.", s.chip());
-            e.nets.set_strong(s);
+            e.load_strong()?;
         }
         Ok(e)
+    }
+
+    /// Loads the strong model unless that has been tried before.
+    pub fn load_strong(&self) -> Result<(), String> {
+        let load = || {
+            let at = self.strong.display();
+            let file = std::fs::read(&self.strong).map_err(|e| format!("cannot read the strong model at {at} ({e}). See README.md for how to get it"))?;
+            let s = Strong::new(&file).map_err(|e| format!("the strong model does not work here: {e}"))?;
+            eprintln!("The strong model runs on {}.", s.chip());
+            self.nets.set_strong(s);
+            Ok(())
+        };
+        self.loaded.get_or_init(load).clone()
     }
 
     pub fn remover(&self, cfg: Config) -> Remover {

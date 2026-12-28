@@ -9,6 +9,8 @@ pub const HELP: &str = "\
 mute-music - removes music from anything you play, keeps speech and sounds
 
 Usage:
+  mute-music app               open a window and stay in the taskbar, also when
+                               the window is closed
   mute-music live              remove music from everything this computer plays
                                (Linux with PipeWire)
   mute-music clean FILE...     make copies of audio or video files without music
@@ -35,6 +37,10 @@ Options:
   --remove-singing       treat singing as music: songs go mostly quiet
   --threads N            processor threads to use (default: half of them, up
                          to 8)
+
+app:
+  --hidden               start without opening the window
+  --install              add it to the menu of apps (Linux)
 
 live:
   --delay SECONDS        total delay to aim for (default 1.0)
@@ -73,6 +79,9 @@ pub struct Opts {
     pub overwrite: bool,
     pub port: u16,
     pub host: String,
+    /// For the app: no window at the start; only add it to the menu of apps.
+    pub hidden: bool,
+    pub install: bool,
 }
 
 fn number(name: &str, v: &str, min: f32, max: f32) -> Result<f32, String> {
@@ -100,6 +109,8 @@ impl Opts {
             overwrite: false,
             port: 8765,
             host: "127.0.0.1".into(),
+            hidden: false,
+            install: false,
         };
         let (mut window, mut lookahead, mut ahead) = (None, None, None);
         let mut only_names = false;
@@ -127,6 +138,8 @@ impl Opts {
                 "-o" | "--out" => o.out = Some(val()?),
                 "--overwrite" => o.overwrite = true,
                 "--port" => o.port = number(&a, &val()?, 0.0, 65535.0)? as u16,
+                "--hidden" => o.hidden = true,
+                "--install" => o.install = true,
                 "--host" => o.host = val()?,
                 // For experiments; see tools/evaluate.py.
                 "--window" => window = Some(samples(number(&a, &val()?, 0.5, 12.0)?).div_ceil(512) * 512),

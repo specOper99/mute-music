@@ -4,6 +4,7 @@
 //! must carry the `X-Mute-Music` header, which other websites cannot send, so
 //! a page you visit cannot use your server behind your back.
 
+use crate::app::{self, App};
 use crate::pace::{tune, Load, Plan};
 use crate::{media, opts::Opts, Engine, Res};
 use mute_music::stream::{Config, Frame, Remover, RATE};
@@ -56,8 +57,11 @@ struct Server {
     engine: Engine,
     files: Config,
     step: usize,
-    live: Config,
-    pace: Plan,
+    /// For listening live, found out when first needed.
+    live: OnceLock<(Config, Plan)>,
+    /// Set if this is the page of the app.
+    app: Option<Arc<App>>,
+    port: u16,
     /// The same for keeping more sounds, for removing singing and for the strong
     /// model, once needed.
     heavy: [OnceLock<(Config, Plan)>; 3],
@@ -73,17 +77,22 @@ struct Server {
 pub fn run(o: &Opts) -> Res<()> {
     let listener = TcpListener::bind((o.host.as_str(), o.port))
         .map_err(|e| format!("cannot listen on {}:{} ({e}); try another --port", o.host, o.port))?;
+    serve(o, listener, None)
+}
+
+/// Serves the page; for the app if there is one.
+pub fn serve(o: &Opts, listener: TcpListener, app: Option<Arc<App>>) -> Res<()> {
     let at = listener.local_addr()?;
     let engine = Engine::open(o)?;
-    let (live, pace, _) = tune(&engine, Config::live(), 1.0, false);
     let dir = work_dir(at.port())?;
     let (tx, rx) = mpsc::channel::<String>();
     let s = Arc::new(Server {
         engine,
         files: o.cfg,
         step: o.step,
-        live,
-        pace,
+        live: OnceLock::new(),
+        app,
+        port: at.port(),
         heavy: Default::default(),
         strong: o.cfg.strong,
         dir,
@@ -100,7 +109,9 @@ pub fn run(o: &Opts) -> Res<()> {
         w.tidy();
     });
 
-    println!("Open http://{} in a browser. Press Ctrl+C to stop.", if at.ip().is_unspecified() { format!("localhost:{}", at.port()) } else { at.to_string() });
+    if s.app.is_none() {
+        println!("Open http://{} in a browser. Press Ctrl+C to stop.", if at.ip().is_unspecified() { format!("localhost:{}", at.port()) } else { at.to_string() });
+    }
     if !at.ip().is_loopback() {
         println!("Other devices on your network can use it at this computer's address, port {}. There is no password.", at.port());
         println!("Live listening in a browser needs https or localhost; cleaning files works everywhere.");
@@ -151,7 +162,7 @@ fn new_id() -> String {
     format!("{:016x}{other:016x}", std::thread::spawn(r).join().unwrap())
 }
 
-fn json(s: &str) -> String {
+pub fn json(s: &str) -> String {
     let mut o = String::from("\"");
     for c in s.chars() {
         match c {
@@ -255,6 +266,10 @@ impl Server {
                 self.send(&mut c, problem("403 Forbidden", "missing X-Mute-Music header"), true)?;
                 return Ok(());
             }
+            if self.app.is_some() && !self.is_local(&r) {
+                self.send(&mut c, problem("403 Forbidden", "open this page at 127.0.0.1"), true)?;
+                return Ok(());
+            }
             let parts: Vec<&str> = r.path.trim_matches('/').split('/').collect();
             if let ("GET", ["api", "jobs", id, "file"]) = (r.method.as_str(), &parts[..]) {
                 self.download(&mut c, &r, id)?;
@@ -263,6 +278,7 @@ impl Server {
             let mut left = r.length;
             let out = match (r.method.as_str(), &parts[..]) {
                 ("GET", [""]) => Reply { status: "200 OK", kind: "text/html; charset=utf-8", body: PAGE.into() },
+                (_, ["api", "app", ..]) => self.control(&r, &parts[2..]),
                 ("POST", ["api", "jobs"]) => self.upload(&mut c, &r, &mut left)?,
                 ("GET", ["api", "jobs", id]) => self.status(id),
                 ("DELETE", ["api", "jobs", id]) => self.delete(id),
@@ -294,16 +310,54 @@ impl Server {
         c.get_mut().write_all(&m)
     }
 
+    /// Whether the browser means this computer. Another website could otherwise
+    /// point its own name here and use the app.
+    fn is_local(&self, r: &Request) -> bool {
+        let host = r.headers.get("host").map_or("", |h| h.as_str());
+        ["127.0.0.1", "localhost"].iter().any(|n| host == format!("{n}:{}", self.port))
+    }
+
+    /// What the page can ask of the app.
+    fn control(&self, r: &Request, what: &[&str]) -> Reply {
+        let Some(app) = &self.app else { return problem("404 Not Found", "this is not the app") };
+        match (r.method.as_str(), what) {
+            ("GET", []) => {}
+            ("POST", []) => app.set(&r.query),
+            ("POST", ["show"]) => app.show(),
+            ("POST", ["login"]) => {
+                if let Err(e) = app::start_at_login(r.query == "on=1") {
+                    return problem("500 Internal Server Error", &e.to_string());
+                }
+            }
+            ("POST", ["quit"]) => {
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    // Lets the answer out first.
+                    std::thread::sleep(Duration::from_millis(300));
+                    app.quit()
+                });
+            }
+            _ => return problem("404 Not Found", "no such page"),
+        }
+        reply("200 OK", app.json())
+    }
+
     fn keep(r: &Request) -> f32 {
         let v = r.query.split('&').find_map(|p| p.strip_prefix("keep="));
         v.and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).map_or(0.0, |v| v.clamp(0.0, 100.0) / 100.0)
     }
 
     /// `base` with what the page asks for.
-    fn wish(r: &Request, base: Config) -> Config {
-        let sounds = r.query.split('&').find_map(|p| p.strip_prefix("sounds="));
+    fn wish(&self, r: &Request, base: Config) -> Result<Config, String> {
+        let value = |name: &str| r.query.split('&').find_map(|p| p.strip_prefix(name)?.strip_prefix('='));
+        let (sounds, quality) = (value("sounds"), value("quality"));
         let is = |s| sounds == Some(s);
-        Config { strong: base.strong && is("voices"), music: Self::keep(r), voices_only: is("voices"), more_sounds: is("more"), remove_singing: is("nosinging"), ..base }
+        if quality == Some("strong") {
+            self.engine.load_strong()?;
+            return Ok(Config { music: Self::keep(r), voices_only: true, strong: true, ..base });
+        }
+        let size = if quality == Some("small") { Size::Small } else { base.size };
+        Ok(Config { size, strong: base.strong && is("voices"), music: Self::keep(r), voices_only: is("voices"), more_sounds: is("more"), remove_singing: is("nosinging"), ..base })
     }
 
     // ------------------------------------------------------------ files
@@ -318,6 +372,10 @@ impl Server {
         if self.jobs.lock().unwrap().len() >= MAX_JOBS {
             return Ok(problem("503 Service Unavailable", "too many files are waiting; remove some first"));
         }
+        let cfg = match self.wish(r, self.files) {
+            Ok(c) => c.patient(),
+            Err(e) => return Ok(problem("400 Bad Request", &e)),
+        };
         let name = percent_decode(r.headers.get("x-file-name").map_or("audio", |s| s));
         let name = name.rsplit(['/', '\\']).next().unwrap_or("audio").chars().filter(|c| !c.is_control()).take(150).collect::<String>();
         let id = new_id();
@@ -330,7 +388,7 @@ impl Server {
             return Err(io::Error::other("upload interrupted"));
         }
         let job = Job {
-            name, dst: PathBuf::new(), src, cfg: Self::wish(r, self.files).patient(), state: State::Waiting, progress: 0.0,
+            name, dst: PathBuf::new(), src, cfg, state: State::Waiting, progress: 0.0,
             error: String::new(), video: false, cancel: Arc::default(), touched: Instant::now(),
         };
         self.jobs.lock().unwrap().insert(id.clone(), job);
@@ -448,8 +506,14 @@ impl Server {
     // ------------------------------------------------------------- live
 
     fn open_stream(&self, r: &Request) -> Reply {
-        let mut cfg = Self::wish(r, Config { strong: self.strong, ..self.live });
-        let mut pace = self.pace;
+        let (live, mut pace) = *self.live.get_or_init(|| {
+            let (c, p, _) = tune(&self.engine, Config::live(), 1.0, false);
+            (c, p)
+        });
+        let mut cfg = match self.wish(r, Config { strong: self.strong, ..live }) {
+            Ok(c) => c,
+            Err(e) => return problem("400 Bad Request", &e),
+        };
         if cfg.finds_music() || cfg.strong {
             // Needs more work than what was planned for; found out only once.
             let plan = &self.heavy[if cfg.strong { 2 } else { cfg.remove_singing as usize }];
@@ -483,7 +547,7 @@ impl Server {
         let Some(s) = self.streams.lock().unwrap().get(id).cloned() else {
             return Ok(problem("404 Not Found", "this live session has ended"));
         };
-        let max = self.live.window as u64 * 4;
+        let max = Config::live().window as u64 * 4;
         if *left > max || !left.is_multiple_of(4) {
             return Ok(problem("400 Bad Request", "wrong amount of audio"));
         }

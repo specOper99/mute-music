@@ -31,7 +31,7 @@ extern "C" fn on_signal(_: i32) {
 }
 
 /// Starts a helper that is stopped by the system if this program dies.
-fn spawn(cmd: &mut Command) -> Res<Child> {
+pub fn spawn(cmd: &mut Command) -> Res<Child> {
     // SAFETY: prctl(PR_SET_PDEATHSIG, SIGTERM) is safe to call after fork.
     unsafe {
         cmd.pre_exec(|| {

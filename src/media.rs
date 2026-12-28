@@ -11,7 +11,13 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 const FORMATS: &str = "aac,ac3,aiff,amr,ape,asf,avi,caf,eac3,flac,flv,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mp3,mpeg,mpegts,ogg,opus,wav,w64,wv";
 
 fn tool(name: &str) -> Command {
-    let mut c = Command::new(name);
+    // Programs opened from the desktop of a Mac are not told of these places.
+    let known = ["/opt/homebrew/bin", "/usr/local/bin"].map(|d| Path::new(d).join(name));
+    let known = known.iter().find(|p| cfg!(target_os = "macos") && p.exists());
+    let mut c = Command::new(known.map_or(Path::new(name), |p| p));
+    // No black window for each run.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
     c.args(["-v", "error"]).stdin(Stdio::null());
     if name == "ffmpeg" {
         c.args(["-nostdin", "-y"]);
