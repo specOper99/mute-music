@@ -81,6 +81,26 @@ GNOME the icon needs the *AppIndicator* extension, which Ubuntu already has.
 | normal | *Normal*: the program picks what fits |
 | with a good graphics chip | *Strong*, for the clearest voices ([needs a file](#the-strong-model)) |
 
+### A browser tab
+
+In the app's window, or on the page that `mute-music serve` opens, press *Choose a
+tab*, pick the tab and turn on *share tab audio*. You hear the tab there without
+its music and see its picture in step with the sound. Tabs have their own options,
+which you can change while you listen; the browser remembers them:
+
+| Option | Meaning |
+|---|---|
+| Without music / Original | switch between the two at any moment to compare |
+| Quality | *Light*, *Normal* or *Strong*, as above |
+| What to keep | voices and sounds, voices only, more sounds, or no singing |
+| Delay | 1, 2 or 4 seconds: with more time, less music is left |
+| Music left in | from none to all of it |
+| Volume | up to one and a half times as loud |
+| Show the picture | turn it off if you only listen |
+
+After a new quality, delay or choice of what to keep, the sound you had goes on
+until the new one is ready. That takes a few seconds the first time.
+
 Everything below works without the app, from a terminal.
 
 ### Everything this computer plays (Linux with PipeWire)

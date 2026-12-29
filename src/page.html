@@ -27,6 +27,13 @@ video.tap{position:fixed;right:0;bottom:0;width:2px;height:2px;margin:0;border-r
 header{display:flex;gap:1rem;align-items:start;justify-content:space-between}header button{padding:.3rem .8rem}
 select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:.45rem .6rem;max-width:100%}input[type=range]{accent-color:var(--go)}
 fieldset{border:0;padding:0;margin:0}legend{font-weight:700;padding:0}.foot{margin-top:2rem;text-align:center;font-size:.95rem}
+.seg{margin-top:1.1rem}.seg legend{font-weight:400;margin-bottom:.45rem}.seg>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.4rem,1fr));gap:.5rem}
+.seg label{position:relative;display:grid}.seg input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}.seg span{display:grid;align-content:center;border:1px solid var(--line);border-radius:11px;padding:.55rem .8rem;line-height:1.3;transition:background .15s,border-color .15s}
+.seg b{font-weight:600}.seg small{color:var(--soft);font-size:.82rem}.seg label:hover span{border-color:var(--go)}.seg input:checked+span{border-color:var(--go);background:color-mix(in srgb,var(--go) 16%,transparent);box-shadow:inset 0 0 0 1px var(--go)}
+.seg input:focus-visible+span{outline:3px solid var(--go);outline-offset:2px}.seg:disabled{opacity:.5}.seg.two{margin:0}.seg.two>div{grid-template-columns:auto auto;gap:0}.seg.two label:first-child span{border-start-end-radius:0;border-end-end-radius:0}.seg.two label:last-child span{border-start-start-radius:0;border-end-start-radius:0}
+.tap-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}#say{margin:.7rem 0 0}#say:empty{display:none}
+#screen{position:relative;margin-bottom:1rem}#screen canvas{display:block;margin:0;aspect-ratio:16/9;object-fit:contain}#wait{position:absolute;inset:0;margin:0;display:grid;place-items:center;color:#cfe0da}
+#levels{display:grid;grid-template-columns:auto 1fr;gap:.45rem .9rem;align-items:center;margin-top:.9rem;font-size:.92rem;color:var(--soft)}#levels i{height:.55rem;border-radius:9px;background:var(--line);overflow:hidden}#levels b{display:block;height:100%;border-radius:9px;background:var(--go);transform:scaleX(0);transform-origin:left}[dir=rtl] #levels b{transform-origin:right}#levels .out b{background:light-dark(#d9694a,#ffa184)}
 </style>
 <main>
 <header><h1>Mute Music</h1><button id="lang" lang="ar">العربية</button></header>
@@ -39,6 +46,7 @@ fieldset{border:0;padding:0;margin:0}legend{font-weight:700;padding:0}.foot{marg
 
 <section aria-labelledby="h-set">
 <h2 id="h-set">Settings</h2>
+<p id="for">For files. Listening to a tab has its own options below.</p>
 <label class="range">Quality<select id="quality"><option value="small">Light, for slower computers</option><option value="normal" selected>Normal</option><option value="strong">Strong, voices only, needs a good graphics chip</option></select></label>
 <label class="range">What to keep<select id="sounds"><option value="all">Voices and other sounds</option><option value="more">Voices and more of the other sounds (lets more music through)</option><option value="voices">Voices only (lets the least music through)</option><option value="nosinging">Speech and other sounds, no singing</option></select></label>
 <label class="range">Music left in<input id="keep" type="range" min="0" max="100" value="0"><output id="keepOut" dir="ltr">0 %</output></label>
@@ -59,8 +67,18 @@ fieldset{border:0;padding:0;margin:0}legend{font-weight:700;padding:0}.foot{marg
 <section aria-labelledby="h-live">
 <h2 id="h-live">Listen to a browser tab</h2>
 <p>Pick a tab and turn on “share tab audio”. You hear it here without the music, and see its picture in step with the sound.</p>
-<div class="row"><button class="go" id="start">Choose a tab</button><button id="stop" hidden>Stop</button><button id="full" hidden>Full screen</button><span id="say" role="status"></span></div>
-<canvas id="view" hidden></canvas>
+<div id="screen" hidden><canvas id="view"></canvas><p id="wait">Getting ready…</p></div>
+<div class="row bar"><button class="go" id="start">Choose a tab</button><button id="stop" hidden>Stop</button>
+<fieldset class="seg two" id="hear" hidden><legend class="tap-only">What you hear</legend><div><label><input type="radio" name="hear" value="clean" checked><span><b>Without music</b></span></label><label><input type="radio" name="hear" value="original"><span><b>Original</b></span></label></div></fieldset>
+<button id="full" hidden>Full screen</button></div>
+<p id="say" role="status"></p>
+<div id="levels" hidden><span>What stays</span><i><b id="kept"></b></i><span>Music taken out</span><i class="out"><b id="gone"></b></i></div>
+<fieldset class="seg" id="tq"><legend>Quality</legend><div><label><input type="radio" name="tq" value="small"><span><b>Light</b><small>for slower computers</small></span></label><label><input type="radio" name="tq" value="normal"><span><b>Normal</b><small>picks what fits</small></span></label><label><input type="radio" name="tq" value="strong"><span><b>Strong</b><small>clearest voices</small></span></label></div></fieldset>
+<fieldset class="seg" id="ts"><legend>What to keep</legend><div><label><input type="radio" name="ts" value="all"><span><b>Voices and sounds</b><small>the usual choice</small></span></label><label><input type="radio" name="ts" value="voices"><span><b>Voices only</b><small>least music</small></span></label><label><input type="radio" name="ts" value="more"><span><b>More sounds</b><small>lets more music through</small></span></label><label><input type="radio" name="ts" value="nosinging"><span><b>No singing</b><small>speech and sounds</small></span></label></div></fieldset>
+<fieldset class="seg" id="td"><legend>Delay</legend><div><label><input type="radio" name="td" value="1"><span><b>1 second</b><small>quickest</small></span></label><label><input type="radio" name="td" value="2"><span><b>2 seconds</b><small>cleaner</small></span></label><label><input type="radio" name="td" value="4"><span><b>4 seconds</b><small>cleanest</small></span></label></div></fieldset>
+<label class="range">Music left in<input id="tk" type="range" min="0" max="100"><output id="tkOut" dir="ltr"></output></label>
+<label class="range">Volume<input id="tv" type="range" min="0" max="150" step="5"><output id="tvOut" dir="ltr"></output></label>
+<label class="check"><input type="checkbox" id="tp"><span>Show the picture</span></label>
 </section>
 <p class="foot"><span lang="ar" dir="rtl">﴿ الَّذِينَ يَسْتَمِعُونَ الْقَوْلَ فَيَتَّبِعُونَ أَحْسَنَهُ ﴾</span><br><span>Those who listen to the word and follow the best of it. Quran 39:18</span></p>
 </main>
@@ -81,7 +99,14 @@ const AR = {
   "Quit the app": "إنهاء التطبيق", "Clean a file": "تنقية ملف", "Audio or video. The picture is not changed.": "صوت أو فيديو، والصورة لا تتغير.",
   "Choose files": "اختر ملفات", "or drop them here": "أو أفلتها هنا", "Listen to a browser tab": "الاستماع إلى لسان في المتصفح",
   "Pick a tab and turn on “share tab audio”. You hear it here without the music, and see its picture in step with the sound.": "اختر لسانًا وفعّل «مشاركة صوت اللسان»، فتسمعه هنا بلا موسيقى وترى صورته متزامنة مع الصوت.",
-  "Choose a tab": "اختر لسانًا", "Stop": "إيقاف", "Full screen": "ملء الشاشة", "Those who listen to the word and follow the best of it. Quran 39:18": "سورة الزمر، الآية ١٨",
+  "Choose a tab": "اختر لسانًا", "For files. Listening to a tab has its own options below.": "للملفات. وللاستماع إلى لسان خياراته الخاصة في الأسفل.",
+  "For everything this computer plays, and for files. Listening to a tab has its own options below.": "لكل ما يشغّله هذا الحاسوب وللملفات. وللاستماع إلى لسان خياراته الخاصة في الأسفل.",
+  "What you hear": "ما تسمعه", "Without music": "بلا موسيقى", "Original": "الأصل", "What stays": "ما يبقى", "Music taken out": "الموسيقى المزالة",
+  "Light": "خفيفة", "for slower computers": "للأجهزة الأبطأ", "picks what fits": "تختار ما يناسب جهازك", "Strong": "قوية", "clearest voices": "أوضح الأصوات البشرية",
+  "Voices and sounds": "الأصوات كلها", "the usual choice": "الاختيار المعتاد", "Voices only": "البشرية فقط", "least music": "أقل موسيقى", "More sounds": "أصوات أكثر", "lets more music through": "تتسرب موسيقى أكثر", "No singing": "بلا غناء", "speech and sounds": "كلام وسائر الأصوات",
+  "quickest": "الأسرع", "2 seconds": "ثانيتان", "cleaner": "أنقى", "4 seconds": "أربع ثوانٍ", "cleanest": "الأنقى", "Volume": "مستوى الصوت", "Show the picture": "إظهار الصورة",
+  "Changing over; you keep hearing the earlier choice until then.": "جارٍ التبديل، وتسمع الاختيار السابق إلى حينه.",
+  "To keep up, this computer uses the light quality.": "يستخدم هذا الحاسوب الجودة الخفيفة ليواكب الصوت.", "To keep up, this computer uses the normal quality.": "يستخدم هذا الحاسوب الجودة العادية ليواكب الصوت.", "Stop": "إيقاف", "Full screen": "ملء الشاشة", "Those who listen to the word and follow the best of it. Quran 39:18": "سورة الزمر، الآية ١٨",
   "Music is off. Voices are on.": "الموسيقى مكتومة، والأصوات مسموعة.", "Getting ready…": "جارٍ التحضير…", "Everything plays as usual": "كل شيء يعمل كالمعتاد",
   "Press to remove music from everything this computer plays": "اضغط لإزالة الموسيقى من كل ما يشغّله هذا الحاسوب", "That did not work": "لم ينجح ذلك", "The app has ended. You can close this window.": "انتهى التطبيق، ويمكنك إغلاق هذه النافذة.",
   "Sound arrives {0} s late; players shift the picture to match if they can.": "يتأخر الصوت {0} ثانية، ويؤخر المشغّل الصورة لتطابقه إن استطاع.",
@@ -118,6 +143,8 @@ function show(a) {
     else if (a.lang != lang) speak(a.lang);
     $("quality").value = a.quality; $("sounds").value = a.sounds; $("keep").value = a.keep; $("keepOut").textContent = a.keep + " %"; $("delay").value = a.delay;
     $("app").hidden = $("delayRow").hidden = !a.live; $("more").hidden = false;
+    const f = $("for").firstChild; f.en = a.live ? "For everything this computer plays, and for files. Listening to a tab has its own options below." : "For files. Listening to a tab has its own options below."; f.data = t(f.en);
+    if (!a.strong) { pick("tq").strong.disabled = true; if (tab.quality == "strong") pick("tq")[tab.quality = "normal"].checked = true; follow(); }
     $("quality").querySelector("[value=strong]").disabled = !a.strong; $("quality").title = a.strong ? "" : t("The strong model is not installed; the README explains how to get it.");
   }
   $("sounds").disabled = $("quality").value == "strong";
@@ -223,24 +250,64 @@ registerProcessor("take", class extends AudioWorkletProcessor {
   }
 });
 // Plays sample p of the stream exactly "delay" samples after it was taken.
-// Sound that arrives too late is skipped, so the delay never grows.
+// Sound that arrives too late is skipped, so the delay never grows. "music" says
+// how much of what was taken out is put back.
 registerProcessor("play", class extends AudioWorkletProcessor {
   constructor(o) {
-    super(); this.q = []; this.end = 0; this.now = -o.processorOptions.delay; this.gaps = 0; this.dry = false;
-    this.port.onmessage = e => { this.q.push({at: this.end, d: e.data}); this.end += e.data.length / 2; };
+    super(); const p = o.processorOptions;
+    this.q = []; this.end = 0; this.now = -p.delay; this.gaps = 0; this.dry = this.begun = false; this.music = this.want = p.music;
+    this.a = this.z = this.n = 0;
+    this.port.onmessage = ({data: m}) => {
+      if (m.music != null) { this.want = m.music; return; }
+      this.q.push({at: this.end, y: m.y, x: m.x}); this.end += m.y.length / 2;
+    };
   }
   process(_, [o]) {
     for (let j = 0; j < o[0].length; j++, this.now++) {
-      while (this.q.length && this.now >= this.q[0].at + this.q[0].d.length / 2) this.q.shift();
+      while (this.q.length && this.now >= this.q[0].at + this.q[0].y.length / 2) this.q.shift();
       const c = this.q[0], has = c && this.now >= c.at;
-      if (has) { const k = (this.now - c.at) * 2; o[0][j] = c.d[k] / 32768; o[1][j] = c.d[k + 1] / 32768; this.dry = false; }
-      else if (this.now >= 0 && !this.dry) { this.dry = true; this.port.postMessage(++this.gaps); }
+      this.music += (this.want - this.music) * .002;
+      if (has) {
+        const k = (this.now - c.at) * 2, l = c.y[k] / 32768, r = c.y[k + 1] / 32768, m = c.x[k] / 32768 - l, n = c.x[k + 1] / 32768 - r;
+        o[0][j] = l + m * this.music; o[1][j] = r + n * this.music;
+        this.a += l * l + r * r; this.z += m * m + n * n; this.dry = false;
+        if (!this.begun) { this.begun = true; this.port.postMessage({begun: true}); }
+      } else if (this.now >= 0 && !this.dry) { this.dry = true; this.port.postMessage({gaps: ++this.gaps}); }
     }
+    if ((this.n += o[0].length) >= 2560) { this.port.postMessage({kept: this.a / this.n / 2, gone: this.z / this.n / 2}); this.a = this.z = this.n = 0; }
     return true;
   }
 });`;
 let live = null;
 const say = (m, bad) => { $("say").textContent = m; $("say").className = bad ? "err" : ""; };
+
+// What was chosen for listening to a tab; remembered by the browser.
+const tab = {quality: "normal", sounds: "all", delay: "1", keep: 0, volume: 100, picture: true};
+try { const old = JSON.parse(localStorage.tab || "{}"); for (const k in tab) if (typeof old[k] == typeof tab[k]) tab[k] = old[k]; } catch {}
+const pick = name => Object.fromEntries([...document.getElementsByName(name)].map(e => [e.value, e]));
+const RADIOS = {tq: "quality", ts: "sounds", td: "delay"};
+// Shows the choices, and uses those that need no new start.
+function follow() {
+  $("ts").disabled = tab.quality == "strong";
+  $("tkOut").textContent = tab.keep + " %"; $("tvOut").textContent = tab.volume + " %";
+  localStorage.tab = JSON.stringify(tab);
+  const me = live; if (!me) return;
+  const music = me.original ? 1 : tab.keep / 100;
+  for (const c of [me.now, me.next]) c?.play.port.postMessage({music});
+  me.out?.gain.setTargetAtTime(tab.volume / 100, me.ctx.currentTime, .03);
+  $("screen").hidden = $("full").hidden = !tab.picture;
+}
+for (const name in RADIOS) {
+  const all = pick(name), k = RADIOS[name]; (all[tab[k]] || all[tab[k] = Object.keys(all)[k == "quality" ? 1 : 0]]).checked = true;
+  for (const e of Object.values(all)) e.onchange = () => { tab[k] = e.value; follow(); if (live) change(live); };
+}
+$("tk").value = tab.keep; $("tv").value = tab.volume; $("tp").checked = tab.picture;
+$("tk").oninput = e => { tab.keep = +e.target.value; follow(); };
+$("tv").oninput = e => { tab.volume = +e.target.value; follow(); };
+$("tp").onchange = e => { tab.picture = e.target.checked; follow(); };
+for (const e of document.getElementsByName("hear")) e.onchange = () => { if (live) { live.original = e.value == "original"; follow(); } };
+follow();
+
 if (!navigator.mediaDevices?.getDisplayMedia || !window.AudioWorkletNode) {
   $("start").disabled = true;
   say(t(isSecureContext ? "This browser cannot share tab audio. Use Chrome or Edge on a computer." : "Needs https, or open this page on the computer that runs it."));
@@ -255,56 +322,122 @@ async function start() {
     audio: {suppressLocalAudioPlayback: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false},
     systemAudio: "include", selfBrowserSurface: "exclude", surfaceSwitching: "exclude"
   });
-  const me = live = {media, on: true};
+  const me = live = {media, on: true, turn: 0, original: false, ids: new Set()};
   try {
     if (!media.getAudioTracks().length) throw Error(t("No sound was shared. Try again and turn on “share tab audio”."));
-    const s = me.session = await (await call("POST", "api/stream?" + wish())).json();
-    const ctx = me.ctx = new AudioContext({sampleRate: s.rate});
-    const url = URL.createObjectURL(new Blob([WORKLET], {type: "text/javascript"}));
-    await ctx.audioWorklet.addModule(url); URL.revokeObjectURL(url);
-    const extra = Math.round(s.rate * .1), delay = s.buffer + extra; // network and scheduling
-    const take = new AudioWorkletNode(ctx, "take", {numberOfOutputs: 0});
-    const play = new AudioWorkletNode(ctx, "play", {numberOfInputs: 0, outputChannelCount: [2], processorOptions: {delay}});
-    play.connect(ctx.destination); me.play = play;
-    play.port.onmessage = e => { me.gaps = e.data; };
-    let q = [], n = 0, busy = false;
-    const pump = async () => {
-      if (busy) return; busy = true;
-      try {
-        while (me.on && n >= s.step) {
-          const b = new Int16Array(Math.min(n, Math.floor(s.maxStep / 2048) * 2048) * 2);
-          let i = 0; while (i < b.length) { const c = q.shift(); b.set(c, i); i += c.length; n -= c.length / 2; }
-          const y = new Int16Array(await (await call("POST", "api/stream/" + s.id, b)).arrayBuffer());
-          play.port.postMessage(y, [y.buffer]);
-        }
-      } catch (e) { if (me.on) { stop(); say(e.message, true); } }
-      busy = false;
-    };
-    take.port.onmessage = e => { q.push(e.data); n += e.data.length / 2; pump(); };
-    me.source = ctx.createMediaStreamSource(new MediaStream(media.getAudioTracks())); me.source.connect(take);
-    await ctx.resume();
     media.getTracks().forEach(t => t.onended = () => me.on && stop());
-    // The device's own delay (large for Bluetooth) is only known once it plays.
-    me.lag = () => (delay + s.trail) / s.rate + (ctx.outputLatency || ctx.baseLatency || 0);
-    picture(me);
-    $("start").hidden = true; $("stop").hidden = $("full").hidden = $("view").hidden = false;
+    pick("hear").clean.checked = true; $("wait").hidden = false;
+    $("start").hidden = true; $("stop").hidden = $("hear").hidden = $("levels").hidden = false; follow();
     $("stop").focus();
-    const report = () => me.on && say(t("Listening, {0} s behind the tab.", me.lag().toFixed(1)) + (me.gaps > 3 ? " " + t("The sound is breaking up; this computer or the network is too slow.") : ""));
-    report(); me.timer = setInterval(report, 2000);
-  } catch (e) { stop(); throw e; }
+    await change(me, true);
+    if (!me.on) return;
+    picture(me);
+    me.timer = setInterval(() => report(me), 2000);
+  } catch (e) { if (live == me) stop(); throw e; }
+}
+// The device's own delay (large for Bluetooth) is only known once it plays.
+const lag = me => { const c = me.now || me.next; return (c.delay + c.s.trail) / c.s.rate + (me.ctx.outputLatency || me.ctx.baseLatency || 0); };
+function report(me) {
+  if (!me.on || !me.now || me.busy || me.next || me.trouble) return;
+  const {s, asked, gaps} = me.now, said = [t("Listening, {0} s behind the tab.", lag(me).toFixed(1))];
+  if (s.quality != asked && s.quality != "strong" && asked != "small") said.push(t(s.quality == "small" ? "To keep up, this computer uses the light quality." : "To keep up, this computer uses the normal quality."));
+  if (gaps > 3) said.push(t("The sound is breaking up; this computer or the network is too slow."));
+  say(said.join(" "));
+}
+// Starts listening with what is chosen now. What was heard before goes on until
+// the new sound is there. One at a time; a choice made meanwhile comes next.
+async function change(me, first) {
+  me.turn++; if (me.busy) return;
+  me.busy = true;
+  try { for (let turn = 0; me.on && turn != me.turn;) { turn = me.turn; await open(me, first); } } finally { me.busy = false; }
+}
+async function open(me, first) {
+  const turn = me.turn; me.trouble = false;
+  if (me.next) { close(me, me.next); me.next = null; }
+  say(t(first ? "Getting ready…" : "Changing over; you keep hearing the earlier choice until then."));
+  let s;
+  try {
+    const asked = tab.quality, query = "quality=" + asked + "&sounds=" + tab.sounds + "&delay=" + tab.delay + "&with=" + [...me.ids].join(",");
+    s = await (await call("POST", "api/stream?" + query)).json(); me.ids.add(s.id);
+    if (!me.ctx) {
+      const ctx = new AudioContext({sampleRate: s.rate}), url = URL.createObjectURL(new Blob([WORKLET], {type: "text/javascript"}));
+      await ctx.audioWorklet.addModule(url); URL.revokeObjectURL(url);
+      if (!me.on) return void ctx.close();
+      me.ctx = ctx; me.out = new GainNode(ctx, {gain: tab.volume / 100}); me.out.connect(ctx.destination);
+      me.source = ctx.createMediaStreamSource(new MediaStream(me.media.getAudioTracks()));
+      await ctx.resume();
+    }
+    if (me.on && turn == me.turn) { me.next = join(me, s, asked); s = null; }
+  } catch (e) {
+    if (!me.on || turn != me.turn) return;
+    if (first) throw e;
+    me.trouble = true; say(e.message, true);
+  } finally { if (s) end(me, s.id); }
+}
+const end = (me, id) => call("DELETE", "api/stream/" + id).then(() => me.ids.delete(id), () => {});
+// The way of the sound: from the tab, through the program, to the speakers.
+function join(me, s, asked) {
+  const ctx = me.ctx, delay = s.buffer + Math.round(s.rate * .1); // network and scheduling
+  const take = new AudioWorkletNode(ctx, "take", {numberOfOutputs: 0});
+  const play = new AudioWorkletNode(ctx, "play", {numberOfInputs: 0, outputChannelCount: [2], processorOptions: {delay, music: me.original ? 1 : tab.keep / 100}});
+  const fade = new GainNode(ctx, {gain: me.now ? 0 : 1}), c = {s, asked, delay, take, play, fade, on: true, gaps: 0};
+  play.connect(fade); fade.connect(me.out);
+  play.port.onmessage = ({data: m}) => {
+    if (!c.on) return;
+    if (m.gaps) c.gaps = m.gaps;
+    if (m.begun) {
+      const old = me.now; me.now = c; me.next = null; $("wait").hidden = true;
+      if (old) {
+        const at = ctx.currentTime;
+        for (const [g, from, to] of [[fade.gain, 0, 1], [old.fade.gain, 1, 0]]) { g.setValueAtTime(from, at); g.linearRampToValueAtTime(to, at + .08); }
+        setTimeout(() => close(me, old), 200);
+      }
+      report(me);
+    }
+    if (m.kept != null && me.now == c) for (const k of ["kept", "gone"]) $(k).style.transform = `scaleX(${Math.max(0, Math.min(1, 1 + Math.log10(m[k] + 1e-9) / 5)).toFixed(3)})`;
+  };
+  // The original, held back as long as the program holds back its answer.
+  let held = new Int16Array(s.trail * 2);
+  const late = b => { const a = new Int16Array(held.length + b.length); a.set(held); a.set(b, held.length); held = a.slice(b.length); return a.slice(0, b.length); };
+  let q = [], n = 0, busy = false;
+  const pump = async () => {
+    if (busy) return; busy = true;
+    try {
+      while (c.on && n >= s.step) {
+        const b = new Int16Array(Math.min(n, Math.floor(s.maxStep / 2048) * 2048) * 2);
+        let i = 0; while (i < b.length) { const p = q.shift(); b.set(p, i); i += p.length; n -= p.length / 2; }
+        const y = new Int16Array(await (await call("POST", "api/stream/" + s.id, b)).arrayBuffer()), x = late(b);
+        play.port.postMessage({y, x}, [y.buffer, x.buffer]);
+      }
+    } catch (e) { if (c.on) { stop(); say(e.message, true); } }
+    busy = false;
+  };
+  take.port.onmessage = e => { if (c.on) { q.push(e.data); n += e.data.length / 2; pump(); } };
+  me.source.connect(take);
+  return c;
+}
+function close(me, c) {
+  if (!c.on) return; c.on = false;
+  try { me.source.disconnect(c.take); } catch {}
+  c.play.disconnect(); c.fade.disconnect();
+  end(me, c.s.id);
 }
 // Shows the tab's picture as late as its sound. Frames wait in canvases that
 // are reused, so nothing is allocated while playing.
 function picture(me) {
-  const v = me.video = document.createElement("video"), c = $("view"), g = c.getContext("2d"), wait = [], spare = [];
+  const v = me.video = document.createElement("video"), c = $("view"), g = c.getContext("2d");
+  let wait = [], spare = [];
   v.muted = true; v.srcObject = new MediaStream(me.media.getVideoTracks()); v.play().catch(() => {});
   // Browsers slow down videos that are not on the page to one frame a second.
   v.className = "tap"; v.setAttribute("aria-hidden", "true"); document.body.append(v);
   me.shown = me.taken = 0;
   const grab = () => {
     if (!me.on) return;
-    if (v.videoWidth && wait.length < 90) {
-      const k = Math.min(1, 1280 / v.videoWidth), w = Math.round(v.videoWidth * k), h = Math.round(v.videoHeight * k);
+    const late = lag(me);
+    if (!tab.picture) { wait = []; spare = []; }
+    else if (v.videoWidth && wait.length < Math.min(160, 32 * late + 20)) {
+      // Smaller for a long delay, so that the waiting frames need no more memory.
+      const k = Math.min(1, (late > 2.7 ? 960 : 1280) / v.videoWidth), w = Math.round(v.videoWidth * k), h = Math.round(v.videoHeight * k);
       const f = spare.pop() || {c: document.createElement("canvas")};
       if (f.c.width != w || f.c.height != h) { f.c.width = w; f.c.height = h; }
       f.c.getContext("2d", {alpha: false}).drawImage(v, 0, 0, w, h); f.at = performance.now(); wait.push(f); me.taken++;
@@ -314,11 +447,11 @@ function picture(me) {
   grab();
   const draw = () => {
     if (!me.on) return;
-    const due = performance.now() - me.lag() * 1000; let f;
+    const due = performance.now() - lag(me) * 1000; let f;
     while (wait.length && wait[0].at <= due) { if (f) spare.push(f); f = wait.shift(); }
     if (f) {
       if (c.width != f.c.width || c.height != f.c.height) { c.width = f.c.width; c.height = f.c.height; }
-      g.drawImage(f.c, 0, 0); spare.push(f); me.shown++;
+      g.drawImage(f.c, 0, 0); if (spare.length < 8) spare.push(f); me.shown++;
     }
     requestAnimationFrame(draw);
   };
@@ -326,10 +459,11 @@ function picture(me) {
 }
 function stop() {
   const me = live; if (!me) return; live = null; me.on = false; clearInterval(me.timer);
+  for (const c of [me.now, me.next]) if (c) close(me, c);
   me.media.getTracks().forEach(t => t.stop()); me.ctx?.close();
   if (me.video) { me.video.srcObject = null; me.video.remove(); }
-  if (me.session) call("DELETE", "api/stream/" + me.session.id).catch(() => {});
-  $("start").hidden = false; $("stop").hidden = $("full").hidden = $("view").hidden = true; say("");
+  $("start").hidden = false; $("stop").hidden = $("hear").hidden = $("levels").hidden = $("full").hidden = $("screen").hidden = true;
+  $("view").width = $("view").width; say("");
 }
 $("start").onclick = async () => {
   $("start").disabled = true; say("");

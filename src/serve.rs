@@ -16,7 +16,7 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::*};
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const PAGE: &str = include_str!("page.html");
@@ -57,14 +57,14 @@ struct Server {
     engine: Engine,
     files: Config,
     step: usize,
-    /// For listening live, found out when first needed.
-    live: OnceLock<(Config, Plan)>,
+    /// What suits this computer for listening live, found out when first needed,
+    /// for each kind of work and delay.
+    live: Mutex<HashMap<Kind, (Config, Plan)>>,
     /// Set if this is the page of the app.
     app: Option<Arc<App>>,
     port: u16,
     /// The same for keeping more sounds, for removing singing and for the strong
     /// model, once needed.
-    heavy: [OnceLock<(Config, Plan)>; 3],
     /// Voices only are found by the strong model.
     strong: bool,
     dir: PathBuf,
@@ -90,10 +90,9 @@ pub fn serve(o: &Opts, listener: TcpListener, app: Option<Arc<App>>) -> Res<()> 
         engine,
         files: o.cfg,
         step: o.step,
-        live: OnceLock::new(),
+        live: Default::default(),
         app,
         port: at.port(),
-        heavy: Default::default(),
         strong: o.cfg.strong,
         dir,
         jobs: Mutex::default(),
@@ -110,7 +109,7 @@ pub fn serve(o: &Opts, listener: TcpListener, app: Option<Arc<App>>) -> Res<()> 
     });
 
     if s.app.is_none() {
-        s.live_settings();
+        s.live_plan(Config::live(), 1.0);
         println!("Open http://{} in a browser. Press Ctrl+C to stop.", if at.ip().is_unspecified() { format!("localhost:{}", at.port()) } else { at.to_string() });
     }
     if !at.ip().is_loopback() {
@@ -197,6 +196,9 @@ fn percent_decode(s: &str) -> String {
 fn percent_encode(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
+
+/// Strong, small, more sounds, no singing, and tenths of a second of delay.
+type Kind = (bool, bool, bool, bool, u32);
 
 struct Request {
     method: String,
@@ -311,13 +313,19 @@ impl Server {
         c.get_mut().write_all(&m)
     }
 
-    /// What suits this computer for listening live. Measured once, which takes a
-    /// moment; the app leaves it until somebody wants to listen to a tab.
-    fn live_settings(&self) -> (Config, Plan) {
-        *self.live.get_or_init(|| {
-            let (config, plan, _) = tune(&self.engine, Config::live(), 1.0, false);
-            (config, plan)
-        })
+    /// What suits this computer for listening live with these options and a delay
+    /// of `want` seconds. Measured once, which takes a moment; the app leaves it
+    /// until somebody wants to listen to a tab.
+    fn live_plan(&self, cfg: Config, want: f32) -> (Config, Plan) {
+        let kind = (cfg.strong, cfg.size == Size::Small, cfg.more_sounds, cfg.remove_singing, (want * 10.0) as u32);
+        let mut known = self.live.lock().unwrap();
+        let (c, plan) = *known.entry(kind).or_insert_with(|| {
+            // "Voices only" does less work than keeping the other sounds, so the
+            // same plan will do.
+            let (c, plan, _) = tune(&self.engine, Config { music: 0.0, voices_only: cfg.strong, ..cfg }, want, false);
+            (c, plan)
+        });
+        (Config { music: cfg.music, voices_only: cfg.voices_only, ..c }, plan)
     }
 
     /// Whether the browser means this computer. Another website could otherwise
@@ -516,35 +524,31 @@ impl Server {
     // ------------------------------------------------------------- live
 
     fn open_stream(&self, r: &Request) -> Reply {
-        let (live, mut pace) = self.live_settings();
-        let mut cfg = match self.wish(r, Config { strong: self.strong, ..live }) {
+        let wish = match self.wish(r, Config { strong: self.strong, ..Config::live() }) {
             Ok(c) => c,
             Err(e) => return problem("400 Bad Request", &e),
         };
-        if cfg.finds_music() || cfg.strong {
-            // Needs more work than what was planned for; found out only once.
-            let plan = &self.heavy[if cfg.strong { 2 } else { cfg.remove_singing as usize }];
-            let (c, p) = *plan.get_or_init(|| {
-                let wanted = Config { music: 0.0, size: Size::Full, ..cfg };
-                let (c, p, _) = tune(&self.engine, wanted, 1.0, false);
-                (c, p)
-            });
-            (cfg, pace) = (Config { music: cfg.music, ..c }, p);
-        }
+        let value = |name: &str| r.query.split('&').find_map(|p| p.strip_prefix(name)?.strip_prefix('='));
+        let want = value("delay").and_then(|v| v.parse().ok()).filter(|v| (0.5..=5.0).contains(v)).unwrap_or(1.0);
+        // The page opens a second session to change options without a break, and
+        // names those it already has.
+        let own = |id: &String| value("with").is_some_and(|w| w.split(',').any(|w| w == id));
+        let (mut cfg, pace) = self.live_plan(wish, want);
         let mut all = self.streams.lock().unwrap();
         if all.len() >= MAX_STREAMS {
             return problem("503 Service Unavailable", "too many people are listening right now");
         }
-        if !all.is_empty() {
+        if !all.keys().all(own) {
             // The plans are for one listener at a time.
             cfg.size = Size::Small;
             cfg.strong = false;
         }
+        let quality = if cfg.strong { "strong" } else if cfg.size == Size::Small { "small" } else { "normal" };
         let id = new_id();
         let s = Session { remover: Mutex::new((self.engine.remover(cfg), Load::new(cfg))), touched: Mutex::new(Instant::now()) };
         all.insert(id.clone(), Arc::new(s));
         reply("201 Created", format!(
-            "{{\"id\":{},\"rate\":{RATE},\"step\":{},\"maxStep\":{},\"buffer\":{},\"trail\":{}}}",
+            "{{\"id\":{},\"rate\":{RATE},\"step\":{},\"maxStep\":{},\"buffer\":{},\"trail\":{},\"quality\":\"{quality}\"}}",
             json(&id), pace.step, cfg.max_step(), pace.buffer, cfg.delay()
         ))
     }

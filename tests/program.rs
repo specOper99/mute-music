@@ -149,6 +149,36 @@ fn server_guards_and_streams() {
 }
 
 #[test]
+fn tab_options_take_effect() {
+    let s = Server::start(&temp("options"));
+    let open = |options: &str| {
+        let (code, r) = s.json(&format!("POST /api/stream?{options} {OK}"), b"");
+        assert_eq!(code, 201, "{options}: {r}");
+        r
+    };
+    let number = |r: &str, name: &str| -> usize {
+        r.split(&format!("\"{name}\":")).nth(1).unwrap().split([',', '}']).next().unwrap().parse().unwrap()
+    };
+    let close = |r: &str| assert_eq!(s.ask(&format!("DELETE /api/stream/{} {OK}", field(r, "id")), b"").0, 200);
+
+    // A longer delay is used, and nonsense counts as the usual one.
+    let [short, long, odd] = ["1", "4", "-3"].map(|d| {
+        let r = open(&format!("quality=small&delay={d}"));
+        assert_eq!(field(&r, "quality"), "small");
+        close(&r);
+        number(&r, "buffer") + number(&r, "trail")
+    });
+    assert!(long > short, "{long} {short}");
+    assert_eq!(odd, short);
+
+    // Changing options keeps the quality; a second listener gets the light one.
+    let first = open("sounds=all");
+    let changed = open(&format!("sounds=voices&with={}", field(&first, "id")));
+    assert_eq!(field(&changed, "quality"), field(&first, "quality"));
+    assert_eq!(field(&open("sounds=all"), "quality"), "small");
+}
+
+#[test]
 fn server_cleans_an_upload_and_forgets_it() {
     if !have_ffmpeg() {
         return;
