@@ -114,9 +114,11 @@ pub fn tune(engine: &Engine, cfg: Config, want: f32, fixed: bool) -> (Config, Pl
     }
     let mut best = None;
     for c in all {
-        let (p, cost) = fit(engine, &c, want);
-        // Like hearing more of the past, this is not worth a busy computer.
-        let busy = c.lookahead > cfg.lookahead && cost / p.step as f32 * RATE as f32 > 0.5;
+        // Like hearing more of the past, more of the future is not worth a busy
+        // computer.
+        let most = if c.lookahead > cfg.lookahead { 0.5 } else { f32::INFINITY };
+        let (p, cost) = fit(engine, &c, want, most, true);
+        let busy = share(&p, cost) > most;
         if fits(&p, want) && !busy {
             if c.strong {
                 // The usual networks take over when the chip is late, so they must
@@ -131,17 +133,32 @@ pub fn tune(engine: &Engine, cfg: Config, want: f32, fixed: bool) -> (Config, Pl
         }
     }
     // Nothing fits: take the closest, measured properly.
-    let (cfg, p, cost) = best.unwrap();
+    let (cfg, ..) = best.unwrap();
     if !cfg.finds_music() {
+        let (p, cost) = fit(engine, &cfg, want, f32::INFINITY, false);
         return (cfg, p, cost);
     }
     let cost = measure(&mut engine.remover(cfg), cfg.max_step().min(RATE), 3);
     (cfg, plan(&cfg, want, cost), cost)
 }
 
-fn fit(engine: &Engine, cfg: &Config, want: f32) -> (Plan, f32) {
+/// Part of the time that is spent working.
+fn share(p: &Plan, cost: f32) -> f32 {
+    cost / p.step as f32 * RATE as f32
+}
+
+/// The plan for these settings and the time of one step. `most` is the share of
+/// the time they may take. With `quick`, one try is enough to rule out settings
+/// that are far too slow.
+fn fit(engine: &Engine, cfg: &Config, want: f32, most: f32, quick: bool) -> (Plan, f32) {
     if let Some(&(blocks, first)) = cfg.full_steps(false).first() {
         let mut r = engine.remover(*cfg);
+        if quick {
+            let (p, cost) = plan_blocks(cfg, want, measure(&mut r, first, 1) / blocks as f32);
+            if p.delay as f32 > want * 1.2 * RATE as f32 || share(&p, cost) > most * 1.3 {
+                return (p, cost);
+            }
+        }
         let mut block = measure(&mut r, first, 4) / blocks as f32;
         let (mut p, mut cost) = plan_blocks(cfg, want, block);
         // More blocks may take longer than the first one promised.
