@@ -28,7 +28,7 @@ header{display:flex;gap:1rem;align-items:start;justify-content:space-between}hea
 select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:.45rem .6rem;max-width:100%}input[type=range]{accent-color:var(--go)}
 fieldset{border:0;padding:0;margin:0}legend{font-weight:700;padding:0}.foot{margin-top:2rem;text-align:center;font-size:.95rem}
 .seg{margin-top:1.1rem}.seg legend{font-weight:400;margin-bottom:.45rem}.seg>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.4rem,1fr));gap:.5rem}
-.seg label{position:relative;display:grid}.seg input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}.seg span{display:grid;align-content:center;border:1px solid var(--line);border-radius:11px;padding:.55rem .8rem;line-height:1.3;transition:background .15s,border-color .15s}
+#td>div{grid-template-columns:repeat(auto-fit,minmax(7.2rem,1fr))}.seg label{position:relative;display:grid}.seg input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}.seg span{display:grid;align-content:center;border:1px solid var(--line);border-radius:11px;padding:.55rem .8rem;line-height:1.3;transition:background .15s,border-color .15s}
 .seg b{font-weight:600}.seg small{color:var(--soft);font-size:.82rem}.seg label:hover span{border-color:var(--go)}.seg input:checked+span{border-color:var(--go);background:color-mix(in srgb,var(--go) 16%,transparent);box-shadow:inset 0 0 0 1px var(--go)}
 .seg input:focus-visible+span{outline:3px solid var(--go);outline-offset:2px}.seg:disabled{opacity:.5}.seg.two{margin:0}.seg.two>div{grid-template-columns:auto auto;gap:0}.seg.two label:first-child span{border-start-end-radius:0;border-end-end-radius:0}.seg.two label:last-child span{border-start-start-radius:0;border-end-start-radius:0}
 .tap-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}#say{margin:.7rem 0 0}#say:empty{display:none}
@@ -51,7 +51,7 @@ fieldset{border:0;padding:0;margin:0}legend{font-weight:700;padding:0}.foot{marg
 <label class="range">What to keep<select id="sounds"><option value="all">Voices and other sounds</option><option value="more">Voices and more of the other sounds (lets more music through)</option><option value="voices">Voices only (lets the least music through)</option><option value="nosinging">Speech and other sounds, no singing</option></select></label>
 <label class="range">Music left in<input id="keep" type="range" min="0" max="100" value="0"><output id="keepOut" dir="ltr">0 %</output></label>
 <div id="more" hidden>
-<label class="range" id="delayRow">Delay<select id="delay"><option value="1">1 second</option><option value="2">2 seconds, cleaner</option><option value="4">4 seconds, cleanest</option></select></label>
+<label class="range" id="delayRow">Delay<select id="delay"><option value="auto">Automatic: quick and clean</option><option value="0.5">Half a second: quickest, more music</option><option value="1">1 second: a little cleaner</option><option value="2">2 seconds: cleaner</option><option value="4">4 seconds: cleanest</option></select></label>
 <label class="check"><input type="checkbox" id="login"><span>Start with the computer</span></label>
 <p style="margin:1rem 0 0">Closing this window does not stop the app. It stays in the taskbar. <button id="quit">Quit the app</button></p>
 </div>
@@ -75,7 +75,7 @@ fieldset{border:0;padding:0;margin:0}legend{font-weight:700;padding:0}.foot{marg
 <div id="levels" hidden><span>What stays</span><i><b id="kept"></b></i><span>Music taken out</span><i class="out"><b id="gone"></b></i></div>
 <fieldset class="seg" id="tq"><legend>Quality</legend><div><label><input type="radio" name="tq" value="small"><span><b>Light</b><small>for slower computers</small></span></label><label><input type="radio" name="tq" value="normal"><span><b>Normal</b><small>picks what fits</small></span></label><label><input type="radio" name="tq" value="strong"><span><b>Strong</b><small>clearest voices</small></span></label></div></fieldset>
 <fieldset class="seg" id="ts"><legend>What to keep</legend><div><label><input type="radio" name="ts" value="all"><span><b>Voices and sounds</b><small>the usual choice</small></span></label><label><input type="radio" name="ts" value="voices"><span><b>Voices only</b><small>least music</small></span></label><label><input type="radio" name="ts" value="more"><span><b>More sounds</b><small>lets more music through</small></span></label><label><input type="radio" name="ts" value="nosinging"><span><b>No singing</b><small>speech and sounds</small></span></label></div></fieldset>
-<fieldset class="seg" id="td"><legend>Delay</legend><div><label><input type="radio" name="td" value="1"><span><b>1 second</b><small>quickest</small></span></label><label><input type="radio" name="td" value="2"><span><b>2 seconds</b><small>cleaner</small></span></label><label><input type="radio" name="td" value="4"><span><b>4 seconds</b><small>cleanest</small></span></label></div></fieldset>
+<fieldset class="seg" id="td"><legend>Delay</legend><div><label><input type="radio" name="td" value="auto"><span><b>Automatic</b><small>quick and clean</small></span></label><label><input type="radio" name="td" value="0.5"><span><b>Half a second</b><small>quickest, more music</small></span></label><label><input type="radio" name="td" value="1"><span><b>1 second</b><small>a little cleaner</small></span></label><label><input type="radio" name="td" value="2"><span><b>2 seconds</b><small>cleaner</small></span></label><label><input type="radio" name="td" value="4"><span><b>4 seconds</b><small>cleanest</small></span></label></div></fieldset>
 <label class="range">Music left in<input id="tk" type="range" min="0" max="100"><output id="tkOut" dir="ltr"></output></label>
 <label class="range">Volume<input id="tv" type="range" min="0" max="150" step="5"><output id="tvOut" dir="ltr"></output></label>
 <label class="check"><input type="checkbox" id="tp"><span>Show the picture</span></label>
@@ -94,7 +94,10 @@ const AR = {
   "What to keep": "ما الذي يبقى", "Voices and other sounds": "الأصوات البشرية وسائر الأصوات",
   "Voices and more of the other sounds (lets more music through)": "الأصوات البشرية والمزيد من سائر الأصوات (تتسرب موسيقى أكثر)",
   "Voices only (lets the least music through)": "الأصوات البشرية فقط (أقل تسرب للموسيقى)", "Speech and other sounds, no singing": "الكلام وسائر الأصوات، بلا غناء",
-  "Music left in": "ما يبقى من الموسيقى", "Delay": "التأخير", "1 second": "ثانية واحدة", "2 seconds, cleaner": "ثانيتان، أنقى", "4 seconds, cleanest": "أربع ثوانٍ، الأنقى",
+  "Music left in": "ما يبقى من الموسيقى", "Delay": "التأخير", "1 second": "ثانية واحدة",
+  "Automatic: quick and clean": "تلقائي: سريع ونقي", "Half a second: quickest, more music": "نصف ثانية: الأسرع، مع موسيقى أكثر",
+  "1 second: a little cleaner": "ثانية واحدة: أنقى قليلًا", "2 seconds: cleaner": "ثانيتان: أنقى", "4 seconds: cleanest": "أربع ثوانٍ: الأنقى",
+  "Automatic": "تلقائي", "quick and clean": "سريع ونقي", "Half a second": "نصف ثانية", "quickest, more music": "الأسرع، مع موسيقى أكثر", "a little cleaner": "أنقى قليلًا",
   "Start with the computer": "التشغيل مع بدء الحاسوب", "Closing this window does not stop the app. It stays in the taskbar.": "إغلاق هذه النافذة لا يوقف التطبيق، فهو يبقى في شريط المهام.",
   "Quit the app": "إنهاء التطبيق", "Clean a file": "تنقية ملف", "Audio or video. The picture is not changed.": "صوت أو فيديو، والصورة لا تتغير.",
   "Choose files": "اختر ملفات", "or drop them here": "أو أفلتها هنا", "Listen to a browser tab": "الاستماع إلى لسان في المتصفح",
@@ -104,7 +107,7 @@ const AR = {
   "What you hear": "ما تسمعه", "Without music": "بلا موسيقى", "Original": "الأصل", "What stays": "ما يبقى", "Music taken out": "الموسيقى المزالة",
   "Light": "خفيفة", "for slower computers": "للأجهزة الأبطأ", "picks what fits": "تختار ما يناسب جهازك", "Strong": "قوية", "clearest voices": "أوضح الأصوات البشرية",
   "Voices and sounds": "الأصوات كلها", "the usual choice": "الاختيار المعتاد", "Voices only": "البشرية فقط", "least music": "أقل موسيقى", "More sounds": "أصوات أكثر", "lets more music through": "تتسرب موسيقى أكثر", "No singing": "بلا غناء", "speech and sounds": "كلام وسائر الأصوات",
-  "quickest": "الأسرع", "2 seconds": "ثانيتان", "cleaner": "أنقى", "4 seconds": "أربع ثوانٍ", "cleanest": "الأنقى", "Volume": "مستوى الصوت", "Show the picture": "إظهار الصورة",
+  "2 seconds": "ثانيتان", "cleaner": "أنقى", "4 seconds": "أربع ثوانٍ", "cleanest": "الأنقى", "Volume": "مستوى الصوت", "Show the picture": "إظهار الصورة",
   "Changing over; you keep hearing the earlier choice until then.": "جارٍ التبديل، وتسمع الاختيار السابق إلى حينه.",
   "To keep up, this computer uses the light quality.": "يستخدم هذا الحاسوب الجودة الخفيفة ليواكب الصوت.", "To keep up, this computer uses the normal quality.": "يستخدم هذا الحاسوب الجودة العادية ليواكب الصوت.", "Stop": "إيقاف", "Full screen": "ملء الشاشة", "Those who listen to the word and follow the best of it. Quran 39:18": "سورة الزمر، الآية ١٨",
   "Music is off. Voices are on.": "الموسيقى مكتومة، والأصوات مسموعة.", "Getting ready…": "جارٍ التحضير…", "Everything plays as usual": "كل شيء يعمل كالمعتاد",
@@ -286,10 +289,10 @@ let live = null;
 const say = (m, bad) => { $("say").textContent = m; $("say").className = bad ? "err" : ""; };
 
 // What was chosen for listening to a tab; remembered by the browser.
-const tab = {quality: "normal", sounds: "all", delay: "1", keep: 0, volume: 100, picture: true};
-try { const old = JSON.parse(localStorage.tab || "{}"); for (const k in tab) if (typeof old[k] == typeof tab[k]) tab[k] = old[k]; } catch {}
+const tab = {quality: "normal", sounds: "all", late: "auto", keep: 0, volume: 100, picture: true};
+try { const old = JSON.parse(localStorage.tab || "{}"); for (const k in tab) if (typeof old[k] == typeof tab[k]) tab[k] = old[k]; if (!old.late && old.delay > 1) tab.late = old.delay; } catch {}
 const pick = name => Object.fromEntries([...document.getElementsByName(name)].map(e => [e.value, e]));
-const RADIOS = {tq: "quality", ts: "sounds", td: "delay"};
+const RADIOS = {tq: "quality", ts: "sounds", td: "late"};
 // Shows the choices, and uses those that need no new start.
 function follow() {
   $("ts").disabled = tab.quality == "strong";
@@ -361,7 +364,7 @@ async function open(me, first) {
   say(t(first ? "Getting ready…" : "Changing over; you keep hearing the earlier choice until then."));
   let s;
   try {
-    const asked = tab.quality, query = "quality=" + asked + "&sounds=" + tab.sounds + "&delay=" + tab.delay + "&with=" + [...me.ids].join(",");
+    const asked = tab.quality, query = "quality=" + asked + "&sounds=" + tab.sounds + "&delay=" + tab.late + "&with=" + [...me.ids].join(",");
     s = await (await call("POST", "api/stream?" + query)).json(); me.ids.add(s.id);
     if (!me.ctx) {
       const ctx = new AudioContext({sampleRate: s.rate}), url = URL.createObjectURL(new Blob([WORKLET], {type: "text/javascript"}));

@@ -73,7 +73,7 @@ impl Work {
     fn prepare(o: &Opts) -> Res<Work> {
         let engine = Engine::open(o)?;
         let mut cfg = o.cfg;
-        if !o.fixed && o.delay >= 1.75 && cfg.remove_singing {
+        if !o.fixed && o.delay.is_some_and(|d| d >= 1.75) && cfg.remove_singing {
             // There is time to hear more of what follows, which improves quality.
             cfg.lookahead = Config::files().lookahead;
         }

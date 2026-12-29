@@ -109,7 +109,7 @@ pub fn serve(o: &Opts, listener: TcpListener, app: Option<Arc<App>>) -> Res<()> 
     });
 
     if s.app.is_none() {
-        s.live_plan(Config::live(), 1.0);
+        s.live_plan(Config::live(), None);
         println!("Open http://{} in a browser. Press Ctrl+C to stop.", if at.ip().is_unspecified() { format!("localhost:{}", at.port()) } else { at.to_string() });
     }
     if !at.ip().is_loopback() {
@@ -197,7 +197,8 @@ fn percent_encode(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
-/// Strong, small, more sounds, no singing, and tenths of a second of delay.
+/// Strong, small, more sounds, no singing, and tenths of a second of delay (0: as
+/// short as is good).
 type Kind = (bool, bool, bool, bool, u32);
 
 struct Request {
@@ -314,10 +315,10 @@ impl Server {
     }
 
     /// What suits this computer for listening live with these options and a delay
-    /// of `want` seconds. Measured once, which takes a moment; the app leaves it
+    /// of `want` seconds, or a short one that costs no quality. Measured once, which takes a moment; the app leaves it
     /// until somebody wants to listen to a tab.
-    fn live_plan(&self, cfg: Config, want: f32) -> (Config, Plan) {
-        let kind = (cfg.strong, cfg.size == Size::Small, cfg.more_sounds, cfg.remove_singing, (want * 10.0) as u32);
+    fn live_plan(&self, cfg: Config, want: Option<f32>) -> (Config, Plan) {
+        let kind = (cfg.strong, cfg.size == Size::Small, cfg.more_sounds, cfg.remove_singing, want.map_or(0, |w| (w * 10.0) as u32));
         let mut known = self.live.lock().unwrap();
         let (c, plan) = *known.entry(kind).or_insert_with(|| {
             // "Voices only" does less work than keeping the other sounds, so the
@@ -529,7 +530,7 @@ impl Server {
             Err(e) => return problem("400 Bad Request", &e),
         };
         let value = |name: &str| r.query.split('&').find_map(|p| p.strip_prefix(name)?.strip_prefix('='));
-        let want = value("delay").and_then(|v| v.parse().ok()).filter(|v| (0.5..=5.0).contains(v)).unwrap_or(1.0);
+        let want = value("delay").and_then(|v| v.parse().ok()).filter(|v| (0.5..=5.0).contains(v));
         // The page opens a second session to change options without a break, and
         // names those it already has.
         let own = |id: &String| value("with").is_some_and(|w| w.split(',').any(|w| w == id));

@@ -27,14 +27,15 @@ pub struct Settings {
     sounds: String,
     /// Percentage of the music that stays.
     keep: u8,
-    delay: f32,
+    /// Seconds, or as short as is good.
+    delay: Option<f32>,
     /// `en` or `ar`; empty means the language of the system.
     pub lang: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { on: false, quality: "normal".into(), sounds: "all".into(), keep: 0, delay: 1.0, lang: String::new() }
+        Settings { on: false, quality: "normal".into(), sounds: "all".into(), keep: 0, delay: None, lang: String::new() }
     }
 }
 
@@ -49,7 +50,9 @@ impl Settings {
                 "quality" => self.quality = one_of(v, &["small", "normal", "strong"]).unwrap_or(self.quality.clone()),
                 "sounds" => self.sounds = one_of(v, &["all", "more", "voices", "nosinging"]).unwrap_or(self.sounds.clone()),
                 "keep" => self.keep = v.parse().unwrap_or(self.keep).min(100),
-                "delay" => self.delay = v.parse().ok().filter(|d| (0.5..=5.0).contains(d)).unwrap_or(self.delay),
+                // Files of version 0.2 say 1 for the quickest choice there was.
+                "delay" if v == "auto" || v == "1" && between == '\n' => self.delay = None,
+                "delay" | "wait" => self.delay = v.parse().ok().filter(|d| (0.5..=5.0).contains(d)).or(self.delay),
                 "lang" => self.lang = one_of(v, &["en", "ar"]).unwrap_or(self.lang.clone()),
                 _ => {}
             }
@@ -57,12 +60,16 @@ impl Settings {
     }
 
     fn text(&self) -> String {
-        format!("on={}\nquality={}\nsounds={}\nkeep={}\ndelay={}\nlang={}\n", self.on as u8, self.quality, self.sounds, self.keep, self.delay, self.lang)
+        format!("on={}\nquality={}\nsounds={}\nkeep={}\n{}={}\nlang={}\n", self.on as u8, self.quality, self.sounds, self.keep, if self.delay.is_some() { "wait" } else { "delay" }, self.late(), self.lang)
+    }
+
+    fn late(&self) -> String {
+        self.delay.map_or("auto".into(), |d| d.to_string())
     }
 
     /// The options for live mode.
     fn args(&self) -> Vec<String> {
-        let mut a: Vec<String> = ["live", "--delay", &self.delay.to_string(), "--keep-music", &self.keep.to_string()].map(String::from).into();
+        let mut a: Vec<String> = ["live", "--delay", &self.late(), "--keep-music", &self.keep.to_string()].map(String::from).into();
         let mut add = |s: &str| a.push(s.into());
         match (self.quality.as_str(), self.sounds.as_str()) {
             // This model knows voices only.
@@ -301,9 +308,9 @@ impl App {
             State::Failed(t) => ("failed", t.as_str()),
         };
         format!(
-            "{{\"app\":true,\"live\":{LIVE},\"shifts\":{},\"on\":{},\"state\":\"{state}\",\"note\":{},\"quality\":\"{}\",\"sounds\":\"{}\",\"keep\":{},\"delay\":{},\"lang\":\"{}\",\"strong\":{},\"login\":{}}}",
+            "{{\"app\":true,\"live\":{LIVE},\"shifts\":{},\"on\":{},\"state\":\"{state}\",\"note\":{},\"quality\":\"{}\",\"sounds\":\"{}\",\"keep\":{},\"delay\":\"{}\",\"lang\":\"{}\",\"strong\":{},\"login\":{}}}",
             // Only the device on Linux can tell players how late the sound is.
-            cfg!(target_os = "linux"), s.on, serve::json(note), s.quality, s.sounds, s.keep, s.delay, self.lang(),
+            cfg!(target_os = "linux"), s.on, serve::json(note), s.quality, s.sounds, s.keep, s.late(), self.lang(),
             strong::default_file().exists(), starts_at_login()
         )
     }
@@ -569,7 +576,16 @@ mod tests {
         let mut t = Settings::default();
         t.read(&s.text(), '\n');
         assert_eq!(s, t);
-        assert_eq!(s.args(), ["live", "--delay", "1", "--keep-music", "100", "--strong"]);
+        assert_eq!(s.args(), ["live", "--delay", "auto", "--keep-music", "100", "--strong"]);
+        for (delay, kept) in [("1", Some(1.0)), ("0.5", Some(0.5)), ("auto", None)] {
+            s.read(&format!("delay={delay}"), '&');
+            t.read(&s.text(), '\n');
+            assert_eq!((s.delay, t.delay), (kept, kept));
+        }
+        s.read("delay=2", '\n');
+        assert_eq!(s.delay, Some(2.0));
+        s.read("delay=1", '\n');
+        assert_eq!(s.delay, None, "the quickest choice of version 0.2");
         s.read("quality=small&sounds=more", '&');
         assert_eq!(s.args()[5..], ["--small", "--more-sounds"]);
         for quality in ["small", "normal", "strong"] {

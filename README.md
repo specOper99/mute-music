@@ -96,7 +96,7 @@ which you can change while you listen; the browser remembers them:
 | Without music / Original | switch between the two at any moment to compare |
 | Quality | *Light*, *Normal* or *Strong*, as above |
 | What to keep | voices and sounds, voices only, more sounds, or no singing |
-| Delay | 1, 2 or 4 seconds: with more time, less music is left |
+| Delay | *Automatic*, or half a second, 1, 2 or 4 seconds; see [How late the sound is](#how-late-the-sound-is) |
 | Music left in | from none to all of it |
 | Volume | up to one and a half times as loud |
 | Show the picture | turn it off if you only listen |
@@ -115,9 +115,10 @@ mute-music live
 Press Ctrl+C to stop; then everything plays as before. Nothing is installed or
 left behind.
 
-The sound arrives about one second late, because the model needs to hear a
-moment before it can judge it. Calls and games are not a good fit: they cannot
-wait a second.
+The sound arrives a little late, because the model needs to hear a moment before
+it can judge it: 0.7 s on a fast desktop computer, about 1 s on slower ones. You can
+[choose](#how-late-the-sound-is). Calls and games are not a good fit: they cannot
+wait that long.
 
 * **Linux** (with PipeWire): a new output device called **No Music** appears and
   becomes the default. It announces the delay, so players that ask for it (Chrome
@@ -138,12 +139,27 @@ about the delay, so the picture runs ahead of the sound. For a video in the brow
 [listen to its tab](#a-browser-tab) instead: there picture and sound stay together.
 Some players, such as VLC, can delay their picture by hand.
 
+#### How late the sound is
+
+The app and the page let you choose under *Delay*; in a terminal, use `--delay`:
+
+| Choice | In a terminal | Meaning |
+|---|---|---|
+| *Automatic* | nothing, or `--delay auto` | as quick as this computer can without losing quality or being kept busy: 0.7 s on a fast desktop computer, about 1 s on slower ones |
+| *Half a second* | `--delay 0.5` | the quickest, but more music stays, because most computers then have time for the small models only |
+| *1 second* | `--delay 1` | a little cleaner, on fast computers |
+| *2 seconds*, *4 seconds* | `--delay 2`, `--delay 4` | cleaner still: the models hear more of what follows. Slower computers also get time for the full models |
+
+The strong model always takes at least about a second. On a computer too slow for the
+delay you choose, the sound comes later rather than in pieces. While it runs, the
+program says how late the sound is.
+
 | Option | Meaning |
 |---|---|
 | `--voices-only` | keep voices and nothing else: lets the least music through |
 | `--strong` | voices only, found by a much larger model on the graphics chip: clearer voices ([needs a file](#the-strong-model)) |
 | `--more-sounds` | keep more of the deep and quiet sounds that can go with the music, but let more music through |
-| `--delay 2` | longer delay: the models hear more of what follows, so less music is left; also leaves slower computers time for the full models. `--delay 4` gives the best sound |
+| `--delay SECONDS` | how late the sound may be, see [above](#how-late-the-sound-is) |
 | `--keep-music 20` | leave 20 % of the music in |
 | `--small` | use one small model for everything: a sixth of the work, a little more music left |
 | `--remove-singing` | treat singing as music, so songs go mostly quiet |
@@ -331,6 +347,10 @@ the light quality. `mute-music bench` tells you.
    music that the networks were not sure about, so it is turned down further.
    Sounds without music are not touched. `--more-sounds` skips this step.
 5. The pieces are joined with short crossfades.
+
+Listening live, the networks remember what they found out about the sound they have
+already heard, and only work on what is new and what will be played. That is why
+short steps, and so a short delay, are affordable.
 
 The networks run on an engine written for them, without other libraries. Most of
 their work is in 3 x 3 filters, which it does with Winograd's method: a quarter

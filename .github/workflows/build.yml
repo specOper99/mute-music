@@ -173,12 +173,12 @@ jobs:
       - name: Listen
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
-            python tools/live_sound.py out/mute-music/mute-music exact removes killed closed app
+            python tools/live_sound.py out/mute-music/mute-music exact removes quick killed closed app
           else
             p="out/mute-music/Mute Music.app/Contents/MacOS/mute-music"
             sh tools/live_mac.sh listen
             sh tools/live_mac.sh allow; sleep 6
-            .venv/bin/python tools/live_sound.py "$p" exact removes killed app
+            .venv/bin/python tools/live_sound.py "$p" exact removes quick killed app
             sh tools/live_mac.sh refuse; sleep 6
             .venv/bin/python tools/live_sound.py "$p" denied
           fi

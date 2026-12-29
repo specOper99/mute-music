@@ -1,7 +1,7 @@
 //! Chooses step size and buffering for live use on this computer.
 
 use crate::Engine;
-use mute_music::stream::{Config, Frame, Remover, AHEAD, RATE};
+use mute_music::stream::{Config, Frame, Remover, AHEAD, NEAR, RATE};
 use mute_music::voice::Size;
 use std::time::{Duration, Instant};
 
@@ -14,6 +14,10 @@ const RESERVE: f32 = 2.0;
 /// How much longer than measured the graphics chip may take before the usual
 /// networks do its work.
 const PATIENCE: f32 = 1.4;
+
+/// The delay to aim for when none was asked for and the quickest good one takes
+/// longer.
+const USUAL: f32 = 1.0;
 
 /// How the requested delay is divided.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -40,41 +44,49 @@ fn plan_step(cfg: &Config, step: usize, cost: f32) -> Plan {
     Plan { step, buffer, delay: buffer + cfg.delay() }
 }
 
-/// The same for networks that work in blocks, where one block costs `cost`.
-/// Best are steps for which the networks hear enough of what came before, if that
-/// needs less than half of the time; among those that keep the delay, the one with the least work per second of sound.
-/// If none keeps it, the one with the shortest delay counts.
-fn plan_blocks(cfg: &Config, want: f32, cost: f32) -> (Plan, f32) {
-    let mut closest: Option<(Plan, f32)> = None;
-    for rich in [true, false] {
-        let mut best: Option<(Plan, f32)> = None;
-        for (blocks, most) in cfg.full_steps(rich) {
-            let cost = cost * blocks as f32;
-            let mut p = plan(cfg, want, cost);
-            if p.step > most {
-                if cost / 0.7 * RATE as f32 > most as f32 {
-                    continue;
-                }
-                p = plan_step(cfg, most, cost);
-            }
-            let share = |(p, cost): &(Plan, f32)| cost / p.step as f32 * RATE as f32;
-            // Hearing more of the past is not worth a busy computer.
-            if fits(&p, want) && !(rich && share(&(p, cost)) > 0.5) && best.as_ref().is_none_or(|b| share(&(p, cost)) < share(b)) {
-                best = Some((p, cost));
-            }
-            if closest.as_ref().is_none_or(|(c, _)| p.delay < c.delay) {
-                closest = Some((p, cost));
-            }
-        }
-        if let Some(best) = best {
-            return best;
-        }
+/// What one step costs with networks that remember: something for every step,
+/// and more for every sample in it.
+#[derive(Clone, Copy)]
+struct Cost {
+    step: f32,
+    sample: f32,
+}
+
+impl Cost {
+    fn of(&self, n: usize) -> f32 {
+        self.step + self.sample * n as f32
     }
-    closest.unwrap_or_else(|| {
+
+    /// From two measured steps. Noise must not make long steps look free.
+    fn from(short: (usize, f32), long: (usize, f32)) -> Cost {
+        let sample = ((long.1 - short.1) / (long.0 - short.0) as f32).max(0.0);
+        Cost { step: (short.1 - sample * short.0 as f32).max(0.0), sample }
+    }
+}
+
+/// The step for such networks, and what it costs. The longest one that keeps the
+/// delay takes the least work per second of sound. It leaves the networks enough
+/// of what came before, if that needs less than half of the time. If no step
+/// keeps the delay, the one with the shortest delay counts. Without a wanted
+/// delay, that is the shortest one that keeps half of the computer free.
+fn choose(cfg: &Config, want: Option<f32>, cost: Cost) -> (Plan, f32) {
+    let steps = |rich, most: f32| {
+        let all = cfg.good_steps(rich).into_iter().map(|n| (plan_step(cfg, n, cost.of(n)), cost.of(n)));
+        all.filter(move |(p, c)| share(p, *c) <= most)
+    };
+    let quickest = |a: &(Plan, f32), b: &(Plan, f32)| a.0.delay.cmp(&b.0.delay);
+    let found = match want {
+        Some(want) => {
+            let longest = |rich, most| steps(rich, most).filter(|(p, _)| fits(p, want)).max_by_key(|(p, _)| p.step);
+            longest(true, 0.5).or_else(|| longest(false, 0.7))
+        }
+        // Shorter ones were measured to leave a trace more music.
+        None => steps(true, 0.5).filter(|(p, _)| p.step as f32 > 0.25 * RATE as f32).min_by(quickest),
+    };
+    found.or_else(|| steps(false, 0.7).min_by(quickest)).unwrap_or_else(|| {
         // Too slow for live use whatever the step.
-        let (blocks, step) = cfg.full_steps(false).pop().unwrap_or((1, cfg.max_step()));
-        let cost = cost * blocks as f32;
-        (plan_step(cfg, step, cost), cost)
+        let n = cfg.good_steps(false).pop().unwrap_or(cfg.max_step());
+        (plan_step(cfg, n, cost.of(n)), cost.of(n))
     })
 }
 
@@ -83,10 +95,20 @@ fn fits(p: &Plan, want: f32) -> bool {
 }
 
 /// Picks the best live settings that this computer can run within a total delay
-/// of `want` seconds: the full voice network or the small one, half a second of
+/// of `want` seconds, or as quickly as it can without losing quality or keeping
+/// the computer busy: the full voice network or the small one, half a second of
 /// the future or a tenth, the music network with 4 s of the past or 3 s, and as
 /// the last resort the lightest way to keep all sounds. Also returns the time one step takes, in seconds.
-pub fn tune(engine: &Engine, cfg: Config, want: f32, fixed: bool) -> (Config, Plan, f32) {
+pub fn tune(engine: &Engine, cfg: Config, want: Option<f32>, fixed: bool) -> (Config, Plan, f32) {
+    if want.is_none() && !fixed && !cfg.strong && !cfg.finds_music() {
+        let c = Config { lookahead: cfg.lookahead.max(NEAR), ..cfg };
+        let (p, cost) = fit(engine, &c, None, 0.5, true);
+        if fits(&p, USUAL) && share(&p, cost) <= 0.5 {
+            return (c, p, cost);
+        }
+    }
+    // The strong model needs that long; who asks for it wants its voices.
+    let want = if cfg.strong { want.unwrap_or(USUAL).max(USUAL) } else { want.unwrap_or(USUAL) };
     let mut sizes = vec![cfg.size];
     if cfg.size == Size::Full && !cfg.remove_singing {
         sizes.push(Size::Small);
@@ -98,8 +120,9 @@ pub fn tune(engine: &Engine, cfg: Config, want: f32, fixed: bool) -> (Config, Pl
     let mut all: Vec<Config> = sizes.iter().flat_map(|&size| windows.iter().map(move |&window| Config { size, window, strong: false, ..cfg })).collect();
     if !fixed && !cfg.finds_music() {
         // Hearing more of the future leaves less music. The rest of the delay
-        // must be at least 0.7 s, or it is not worth trying.
-        let far = AHEAD.into_iter().filter(|&n| n > cfg.lookahead && n as f32 / RATE as f32 + 0.7 <= want);
+        // must be at least 0.55 s, or it is not worth trying.
+        let worth = |n: usize| n as f32 / RATE as f32 + 0.55 <= want;
+        let far = AHEAD.into_iter().chain([NEAR]).filter(|&n| n > cfg.lookahead && worth(n));
         let far: Vec<usize> = far.chain([cfg.lookahead]).collect();
         all = all.into_iter().flat_map(|c| far.iter().map(move |&lookahead| Config { lookahead, ..c })).collect();
     }
@@ -117,7 +140,7 @@ pub fn tune(engine: &Engine, cfg: Config, want: f32, fixed: bool) -> (Config, Pl
         // Like hearing more of the past, more of the future is not worth a busy
         // computer.
         let most = if c.lookahead > cfg.lookahead { 0.5 } else { f32::INFINITY };
-        let (p, cost) = fit(engine, &c, want, most, true);
+        let (p, cost) = fit(engine, &c, Some(want), most, true);
         let busy = share(&p, cost) > most;
         if fits(&p, want) && !busy {
             if c.strong {
@@ -135,7 +158,7 @@ pub fn tune(engine: &Engine, cfg: Config, want: f32, fixed: bool) -> (Config, Pl
     // Nothing fits: take the closest, measured properly.
     let (cfg, ..) = best.unwrap();
     if !cfg.finds_music() {
-        let (p, cost) = fit(engine, &cfg, want, f32::INFINITY, false);
+        let (p, cost) = fit(engine, &cfg, Some(want), f32::INFINITY, false);
         return (cfg, p, cost);
     }
     let cost = measure(&mut engine.remover(cfg), cfg.max_step().min(RATE), 3);
@@ -150,28 +173,32 @@ fn share(p: &Plan, cost: f32) -> f32 {
 /// The plan for these settings and the time of one step. `most` is the share of
 /// the time they may take. With `quick`, one try is enough to rule out settings
 /// that are far too slow.
-fn fit(engine: &Engine, cfg: &Config, want: f32, most: f32, quick: bool) -> (Plan, f32) {
-    if let Some(&(blocks, first)) = cfg.full_steps(false).first() {
+fn fit(engine: &Engine, cfg: &Config, want: Option<f32>, most: f32, quick: bool) -> (Plan, f32) {
+    let most_delay = want.unwrap_or(USUAL);
+    let steps = cfg.good_steps(false);
+    if let [_, short, .., _] = steps[..] {
         let mut r = engine.remover(*cfg);
+        let long = steps[(steps.len() - 1).min(5)];
+        let costs = |r: &mut Remover, tries| Cost::from((short, measure(r, short, tries)), (long, measure(r, long, tries)));
         if quick {
-            let (p, cost) = plan_blocks(cfg, want, measure(&mut r, first, 1) / blocks as f32);
-            if p.delay as f32 > want * 1.2 * RATE as f32 || share(&p, cost) > most * 1.3 {
+            let (p, cost) = choose(cfg, want, costs(&mut r, 1));
+            if p.delay as f32 > most_delay * 1.2 * RATE as f32 || share(&p, cost) > most * 1.3 {
                 return (p, cost);
             }
         }
-        let mut block = measure(&mut r, first, 4) / blocks as f32;
-        let (mut p, mut cost) = plan_blocks(cfg, want, block);
-        // More blocks may take longer than the first one promised.
+        let mut each = costs(&mut r, 4);
+        let (mut p, mut cost) = choose(cfg, want, each);
         for _ in 0..3 {
             let real = measure(&mut r, p.step, 3);
             if real <= cost * 1.05 {
                 break;
             }
-            block *= real / cost;
-            (p, cost) = plan_blocks(cfg, want, block);
+            each = Cost { step: each.step * real / cost, sample: each.sample * real / cost };
+            (p, cost) = choose(cfg, want, each);
         }
         return (p, cost);
     }
+    let want = most_delay;
     // One quick try is enough to rule out settings that are far too slow.
     let quick = measure(&mut engine.remover(*cfg), RATE / 2, 1);
     let mut p = plan(cfg, want, quick);
@@ -300,19 +327,33 @@ mod tests {
     }
 
     #[test]
-    fn blocks_are_filled_when_the_delay_allows_it() {
+    fn steps_suit_the_delay_and_the_computer() {
         let c = Config::default();
-        let steps = c.full_steps(false);
-        let step = |want, cost| plan_blocks(&c, want, cost).0.step;
-        // Fast: two blocks, as long as the delay allows, to hear more of the past.
-        assert!((steps[0].1 + 1..c.full_steps(true)[1].1).contains(&step(1.0, 0.08)));
-        assert_eq!(step(1.4, 0.08), c.full_steps(true)[1].1);
-        // Not so fast: one block, filled completely.
-        assert_eq!(step(1.0, 0.12), steps[0].1);
-        // Too slow for one block at a time, so the delay grows.
-        let (p, cost) = plan_blocks(&c, 1.0, 0.3);
-        assert!(p.step > steps[0].1 && p.delay > RATE && cost / (p.step as f32 / RATE as f32) <= 0.701, "{p:?} {cost}");
+        let (all, rich) = (c.good_steps(false), c.good_steps(true));
+        // Every step costs this much, and every second of sound a tenth of that.
+        let get = |want, step| choose(&c, want, Cost { step, sample: step / 10.0 / RATE as f32 });
+        // As much time as there is goes into longer steps, which cost less.
+        let ((p, _), (q, _)) = (get(Some(1.0), 0.08), get(Some(1.4), 0.08));
+        assert!(p.step < q.step && fits(&p, 1.0) && fits(&q, 1.4), "{p:?} {q:?}");
+        assert_eq!(get(Some(5.0), 0.08).0.step, *rich.last().unwrap());
+        // On its own: short, but at least half of the computer stays free.
+        let quick = get(None, 0.02).0;
+        assert_eq!(quick.step, all[1]);
+        let (p, cost) = get(None, 0.15);
+        assert!(p.step > quick.step && p.delay < RATE && share(&p, cost) <= 0.5, "{p:?} {cost}");
+        // A slow computer gets a longer delay instead of dropouts.
+        let (p, cost) = get(Some(1.0), 0.4);
+        assert!(p.delay > RATE && share(&p, cost) <= 0.7, "{p:?} {cost}");
         // Too slow altogether.
-        assert_eq!(step(1.0, 9.0), steps[4].1);
+        assert_eq!(get(Some(1.0), 9.0).0.step, *all.last().unwrap());
+        assert_eq!(get(None, 9.0).0.step, *all.last().unwrap());
+    }
+
+    #[test]
+    fn noise_does_not_make_long_steps_free() {
+        let c = Cost::from((10_000, 0.2), (30_000, 0.1));
+        assert_eq!((c.of(10_000), c.of(90_000)), (0.2, 0.2));
+        let c = Cost::from((10_000, 0.1), (30_000, 0.2));
+        assert!((c.of(50_000) - 0.3).abs() < 1e-4);
     }
 }

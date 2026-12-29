@@ -204,10 +204,15 @@ def exact(all_, words):
     live.stop()
 
 
-def removes(all_, words):
+def quick(all_, words):
+    """The same as `removes`, with the delay the program chooses."""
+    removes(all_, words, "--small")
+
+
+def removes(all_, words, options="--delay 2 --small"):
     x, w, m = read(all_), read(words), read(at("tones.wav"))
     # GitHub's Macs are slow.
-    live = Live(*"--delay 2 --small".split())
+    live = Live(*options.split())
     if not MAC:
         live.wait("Delay")
     with Player(all_):

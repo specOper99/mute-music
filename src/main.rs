@@ -186,7 +186,11 @@ fn bench(o: &Opts) -> Res<()> {
             r.step(&x, &mut out);
             t.elapsed().as_secs_f32()
         };
-        let live = |c: Config| [Size::Full, Size::Small].map(|size| time(Config { size, ..c }, RATE / 2) * 200.0);
+        let live = |c: Config| {
+            // The steps live mode takes when it is free to choose.
+            let step = c.good_steps(true).get(1).copied().unwrap_or(RATE / 2);
+            [Size::Full, Size::Small].map(|size| time(Config { size, ..c }, step) / step as f32 * RATE as f32 * 100.0)
+        };
         let [a, b] = live(Config::live());
         let [e1, e2] = live(Config { more_sounds: true, ..Config::live() });
         let [c, d] = live(Config { voices_only: true, ..Config::live() });

@@ -44,7 +44,10 @@ app:
   --install              add it to the menu of apps (Linux)
 
 live:
-  --delay SECONDS        total delay to aim for (default 1.0)
+  --delay SECONDS        total delay to aim for: 0.5 is quickest but leaves
+                         more music; 1, 2 and 4 leave less. Without it, or
+                         with \"auto\": as short as this computer can without
+                         losing quality
   --output NAME          play through this device instead of the current default
   --no-default           do not make \"No Music\" the default output (Linux)
 
@@ -73,7 +76,8 @@ pub struct Opts {
     pub threads: usize,
     /// File of the strong model.
     pub strong: PathBuf,
-    pub delay: f32,
+    /// Seconds; without it, as short as this computer can without losing quality.
+    pub delay: Option<f32>,
     pub output: Option<String>,
     pub set_default: bool,
     /// Live mode ends when its input is closed. The app uses this.
@@ -106,7 +110,7 @@ impl Opts {
             step: 0,
             threads: 0,
             strong: default_file(),
-            delay: 1.0,
+            delay: None,
             output: None,
             set_default: true,
             tied: false,
@@ -137,7 +141,10 @@ impl Opts {
                 "--less-music" => o.cfg.more_sounds = false,
                 "--remove-singing" => o.cfg.remove_singing = true,
                 "--threads" => o.threads = number(&a, &val()?, 1.0, 64.0)? as usize,
-                "--delay" => o.delay = number(&a, &val()?, 0.2, 5.0)?,
+                "--delay" => {
+                    let v = val()?;
+                    o.delay = if v == "auto" { None } else { Some(number(&a, &v, 0.2, 5.0)?) }
+                }
                 "--output" => o.output = Some(val()?),
                 "--tied" => o.tied = true,
                 "--no-default" => o.set_default = false,

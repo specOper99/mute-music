@@ -21,6 +21,9 @@ const SILENCE: f32 = 1e-4;
 /// What the voice network should hear before the sound it is asked about, at
 /// least (0.3 s). For speech, more was measured to gain nothing.
 const BEFORE: usize = 12 * voice::HOP;
+/// Steps that are a multiple of this fit the pictures of sound at the three
+/// largest of the four sizes the voice networks remember (93 ms).
+const EVEN: usize = 4 * voice::HOP;
 /// How far the last check may turn a sound down: by 4 dB. More was measured to
 /// silence other sounds for little gain.
 const CHECK: f32 = 0.63;
@@ -35,7 +38,11 @@ const UNSURE: usize = 16 * HOP;
 
 /// Useful amounts of future for the voice networks: each leaves up to a decibel
 /// less music than the next.
-pub const AHEAD: [usize; 3] = [155 * HOP, 86 * HOP, 43 * HOP];
+pub const AHEAD: [usize; 4] = [155 * HOP, 86 * HOP, 43 * HOP, 36 * HOP];
+
+/// Enough of the future (0.14 s) for short steps to be as good as long ones. With
+/// the 0.09 s of [`Config::live`], other sounds got a trace quieter.
+pub const NEAR: usize = 12 * HOP;
 
 /// Seconds to wait for the graphics chip when nobody is listening.
 const PATIENT: f32 = 20.0;
@@ -121,7 +128,19 @@ impl Config {
         if self.finds_music() {
             return self.window.saturating_sub(self.lookahead + self.fade + N);
         }
-        self.full_steps(false).last().map_or(0, |(_, n)| *n)
+        self.longest_step(BEFORE)
+    }
+
+    /// The longest step that leaves the networks `before` samples of what came
+    /// before.
+    fn longest_step(&self, before: usize) -> usize {
+        let hears = if self.strong {
+            // Always the same length.
+            strong::WINDOW.min(self.window)
+        } else {
+            ((self.window / voice::HOP + 1) / voice::GRAIN * voice::GRAIN).saturating_sub(1) * voice::HOP
+        };
+        hears.saturating_sub(before + self.delay())
     }
 
     /// Whether the network that finds music is used; only that one needs the whole
@@ -134,31 +153,25 @@ impl Config {
         self.remove_singing && self.music < 1.0
     }
 
-    /// The networks look at the sound in blocks of about 0.7 s, so these are the
-    /// longest steps for one block, two blocks and so on, with the number of
-    /// blocks. They waste nothing. With `rich`, the networks also hear at least
-    /// 0.6 s of what came before instead of 0.3 s, which leaves up to a decibel
-    /// less music. Empty if the network that finds music is used: it has no blocks.
-    pub fn full_steps(&self, rich: bool) -> Vec<(usize, usize)> {
+    /// Steps worth taking live, from short to long. The networks remember most of
+    /// what they found out if a step is a multiple of [`EVEN`]. With `rich`, they
+    /// also hear at least 0.6 s of what came before instead of 0.3 s, which leaves
+    /// up to a decibel less music. Empty if the network that finds music is used:
+    /// for that one, any step will do.
+    pub fn good_steps(&self, rich: bool) -> Vec<usize> {
         if self.finds_music() {
             return vec![];
         }
-        let before = if rich { 2 * BEFORE } else { BEFORE };
-        if self.strong {
-            // Always hears the same length, so there is only one block.
-            let step = strong::WINDOW.min(self.window).checked_sub(before + self.delay());
-            return step.map(|s| (1, s)).into_iter().collect();
-        }
-        let most = (self.window / voice::HOP + 1) / voice::GRAIN;
-        let step = |n: usize| ((n * voice::GRAIN - 1) * voice::HOP).checked_sub(before + self.delay());
-        (1..=most).filter_map(|n| step(n).map(|s| (n, s))).collect()
+        let most = self.longest_step(if rich { 2 * BEFORE } else { BEFORE });
+        (2..=most / EVEN).map(|n| n * EVEN).collect()
     }
 
     /// How much of `waiting` samples to take next, if normally it is `step`. More
     /// than that waits only after a delay; longer steps then help to catch up.
     pub fn next_step(&self, waiting: usize, step: usize) -> usize {
         let long = waiting.min(self.max_step());
-        self.full_steps(false).into_iter().rfind(|&(_, n)| n <= long).map_or(long, |(_, n)| n).max(step.min(long))
+        let even = if self.finds_music() { long } else { long / EVEN * EVEN };
+        even.max(step.min(long))
     }
 
     /// Samples by which the output of a step trails its input.
@@ -366,7 +379,7 @@ impl Remover {
     /// networks need less of the past than the window holds.
     fn context(&self, start: usize) -> usize {
         let w = self.cfg.window;
-        let want = (w - start + BEFORE).div_ceil(voice::HOP) + 1;
+        let want = (w - start + 2 * BEFORE).div_ceil(voice::HOP) + 1;
         let most = (w / voice::HOP + 1) / voice::GRAIN * voice::GRAIN;
         w - (want.next_multiple_of(voice::GRAIN).min(most) - 1) * voice::HOP
     }
@@ -593,22 +606,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn full_steps_fill_their_blocks() {
+    fn good_steps_are_even_and_leave_enough_of_the_past() {
         let c = Config::live();
-        let steps = c.full_steps(false);
-        assert_eq!(steps.len(), 5);
-        let frames = |n: usize| {
-            let r = Remover::new(Arc::default(), Arc::new(Pool::new(1)), c);
-            (c.window - r.context(c.window - c.delay() - n)) / voice::HOP + 1
-        };
-        for (blocks, n) in &steps[..4] {
-            assert_eq!((frames(*n), frames(n + 1)), (blocks * voice::GRAIN, (blocks + 1) * voice::GRAIN));
+        let (all, rich) = (c.good_steps(false), c.good_steps(true));
+        assert!(all.iter().all(|n| n.is_multiple_of(EVEN) && *n <= c.max_step()));
+        assert_eq!(all[0], 2 * EVEN);
+        assert_eq!((all.len() - rich.len()) * EVEN, BEFORE);
+        let r = Remover::new(Arc::default(), Arc::new(Pool::new(1)), c);
+        for n in rich {
+            let start = c.window - c.delay() - n;
+            assert!(start - r.context(start) >= 2 * BEFORE);
         }
-        let steps: Vec<usize> = steps.into_iter().map(|(_, n)| n).collect();
         // Normal, slightly late, very late.
-        assert_eq!(c.next_step(steps[0] + 9, steps[0]), steps[0]);
-        assert_eq!(c.next_step(20_000, 20_000), 20_000);
-        assert_eq!(c.next_step(steps[2] + 9, steps[0]), steps[2]);
+        assert_eq!(c.next_step(all[1] + 9, all[1]), all[1]);
+        assert_eq!(c.next_step(9000, 9000), 9000);
+        assert_eq!(c.next_step(all[4] + 9, all[1]), all[4]);
+        assert_eq!(c.next_step(usize::MAX, all[1]), c.max_step() / EVEN * EVEN);
         let old = Config { more_sounds: true, ..c };
         assert_eq!(old.next_step(30_000, 20_000), 30_000);
     }
