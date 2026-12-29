@@ -15,7 +15,7 @@ use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// Whether live mode exists on this system.
-pub const LIVE: bool = cfg!(target_os = "linux");
+pub const LIVE: bool = cfg!(any(target_os = "linux", target_os = "macos", windows));
 
 /// What the user chose. Kept in a small text file.
 #[derive(Clone, PartialEq, Debug)]
@@ -87,6 +87,8 @@ impl Settings {
 pub enum State {
     Off,
     Starting,
+    /// Waits for the first sound, or for permission. With what live mode says.
+    Waiting(String),
     /// With what live mode says about its delay and work.
     On(String),
     Failed(String),
@@ -181,6 +183,9 @@ pub fn run(o: &Opts) -> Res<()> {
     let mut settings = Settings::default();
     settings.read(&std::fs::read_to_string(folder.join("settings")).unwrap_or_default(), '\n');
     settings.on &= LIVE;
+    // In case the computer went off while live mode had turned programs down.
+    #[cfg(windows)]
+    std::thread::spawn(crate::live::repair);
     let (tx, rx) = mpsc::channel();
     let app = Arc::new(App {
         inner: Mutex::new(Inner { settings, state: State::Off, version: 0 }),
@@ -291,12 +296,14 @@ impl App {
         let (state, note) = match &state {
             State::Off => ("off", ""),
             State::Starting => ("starting", ""),
+            State::Waiting(t) => ("waiting", t.as_str()),
             State::On(t) => ("on", t.as_str()),
             State::Failed(t) => ("failed", t.as_str()),
         };
         format!(
-            "{{\"app\":true,\"live\":{LIVE},\"on\":{},\"state\":\"{state}\",\"note\":{},\"quality\":\"{}\",\"sounds\":\"{}\",\"keep\":{},\"delay\":{},\"lang\":\"{}\",\"strong\":{},\"login\":{}}}",
-            s.on, serve::json(note), s.quality, s.sounds, s.keep, s.delay, self.lang(),
+            "{{\"app\":true,\"live\":{LIVE},\"shifts\":{},\"on\":{},\"state\":\"{state}\",\"note\":{},\"quality\":\"{}\",\"sounds\":\"{}\",\"keep\":{},\"delay\":{},\"lang\":\"{}\",\"strong\":{},\"login\":{}}}",
+            // Only the device on Linux can tell players how late the sound is.
+            cfg!(target_os = "linux"), s.on, serve::json(note), s.quality, s.sounds, s.keep, s.delay, self.lang(),
             strong::default_file().exists(), starts_at_login()
         )
     }
@@ -354,7 +361,14 @@ impl App {
     fn start(self: &Arc<Self>, s: &Settings) -> Res<Child> {
         self.update(|i| i.state = State::Starting);
         let mut c = Command::new(std::env::current_exe()?);
-        c.args(s.args()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        c.args(s.args());
+        if cfg!(target_os = "linux") {
+            c.stdin(Stdio::null());
+        } else {
+            // Live mode ends when this end is closed, also if the app is killed.
+            c.arg("--tied").stdin(Stdio::piped());
+        }
+        c.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut c = spawn(&mut c)?;
         let outputs: [Box<dyn Read + Send>; 2] = [Box::new(c.stdout.take().unwrap()), Box::new(c.stderr.take().unwrap())];
         for from in outputs {
@@ -365,6 +379,8 @@ impl App {
                         app.update(|i| i.state = State::Failed(why.into()));
                     } else if line.starts_with("Delay ") {
                         app.update(|i| i.state = State::On(line));
+                    } else if line.starts_with("Listening") || line.starts_with("Waiting") {
+                        app.update(|i| i.state = State::Waiting(line));
                     }
                 }
             });
@@ -380,12 +396,15 @@ fn spawn(c: &mut Command) -> Res<Child> {
 
 #[cfg(not(target_os = "linux"))]
 fn spawn(c: &mut Command) -> Res<Child> {
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(c, 0x0800_0000);
     Ok(c.spawn()?)
 }
 
 /// Asks live mode to end, and makes sure of it.
 fn stop(child: Option<(Child, Settings)>) {
     let Some((mut c, _)) = child else { return };
+    drop(c.stdin.take());
     #[cfg(unix)]
     {
         extern "C" {
@@ -393,12 +412,12 @@ fn stop(child: Option<(Child, Settings)>) {
         }
         // SAFETY: the process has not been waited for, so its number is still its own.
         unsafe { kill(c.id() as i32, 15) };
-        for _ in 0..50 {
-            if !matches!(c.try_wait(), Ok(None)) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(100));
+    }
+    for _ in 0..50 {
+        if !matches!(c.try_wait(), Ok(None)) {
+            return;
         }
+        std::thread::sleep(Duration::from_millis(100));
     }
     let _ = c.kill();
     let _ = c.wait();

@@ -110,6 +110,9 @@ const AR = {
   "Music is off. Voices are on.": "الموسيقى مكتومة، والأصوات مسموعة.", "Getting ready…": "جارٍ التحضير…", "Everything plays as usual": "كل شيء يعمل كالمعتاد",
   "Press to remove music from everything this computer plays": "اضغط لإزالة الموسيقى من كل ما يشغّله هذا الحاسوب", "That did not work": "لم ينجح ذلك", "The app has ended. You can close this window.": "انتهى التطبيق، ويمكنك إغلاق هذه النافذة.",
   "Sound arrives {0} s late; players shift the picture to match if they can.": "يتأخر الصوت {0} ثانية، ويؤخر المشغّل الصورة لتطابقه إن استطاع.",
+  "Sound arrives {0} s late, and pictures do not wait for it. For a video in the browser, listen to its tab below: there both stay together.": "يتأخر الصوت {0} ثانية، والصورة لا تنتظره. ولمشاهدة فيديو في المتصفح استمع إلى لسانه في الأسفل، فهناك يبقيان متزامنين.",
+  "Ready": "جاهز", "The music goes as soon as something plays.": "تُزال الموسيقى حالما يعمل أي صوت.", "Your Mac asks for permission": "جهازك يطلب إذنك",
+  "Allow Mute Music to record system audio. If you see no question, turn it on in System Settings, Privacy & Security, Screen & System Audio Recording, then press the switch twice. Until then everything plays as usual.": "اسمح للبرنامج بتسجيل صوت النظام. وإن لم يظهر لك السؤال ففعّله من إعدادات النظام، الخصوصية والأمان، تسجيل الشاشة وصوت النظام، ثم اضغط المفتاح مرتين. وإلى ذلك الحين يعمل كل شيء كالمعتاد.",
   "The strong model is not installed; the README explains how to get it.": "النموذج القوي غير مثبت، ويشرح ملف README طريقة الحصول عليه.",
   "Uploading": "جارٍ الرفع", "Waiting": "في الانتظار", "Removing music {0} %": "إزالة الموسيقى {0} %", "Save": "حفظ", "Remove": "حذف",
   "The upload was interrupted.": "انقطع الرفع.", "The upload failed.": "فشل الرفع.", "The server did not answer properly.": "لم يستجب الخادم كما ينبغي.",
@@ -152,7 +155,8 @@ function show(a) {
   $("power").setAttribute("aria-checked", a.on); $("power").classList.toggle("wait", a.state == "starting");
   const late = /Delay ([\d.]+)/.exec(a.note);
   const [head, note] = {
-    on: ["Music is off. Voices are on.", late && t("Sound arrives {0} s late; players shift the picture to match if they can.", late[1])],
+    on: ["Music is off. Voices are on.", late && t(a.shifts ? "Sound arrives {0} s late; players shift the picture to match if they can." : "Sound arrives {0} s late, and pictures do not wait for it. For a video in the browser, listen to its tab below: there both stay together.", late[1])],
+    waiting: a.note.startsWith("Waiting") ? ["Your Mac asks for permission", t("Allow Mute Music to record system audio. If you see no question, turn it on in System Settings, Privacy & Security, Screen & System Audio Recording, then press the switch twice. Until then everything plays as usual.")] : ["Ready", t("The music goes as soon as something plays.")],
     starting: ["Getting ready…", ""], failed: ["That did not work", a.note],
     off: ["Everything plays as usual", t("Press to remove music from everything this computer plays")]
   }[a.state];

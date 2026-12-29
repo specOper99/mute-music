@@ -12,7 +12,8 @@ Usage:
   mute-music app               open a window and stay in the taskbar, also when
                                the window is closed
   mute-music live              remove music from everything this computer plays
-                               (Linux with PipeWire)
+                               (Linux with PipeWire, Windows 10 version 2004 or
+                               newer, macOS 14.2 or newer)
   mute-music clean FILE...     make copies of audio or video files without music
   mute-music serve             open a web page to clean files and browser tabs,
                                for this computer or for other devices
@@ -45,7 +46,7 @@ app:
 live:
   --delay SECONDS        total delay to aim for (default 1.0)
   --output NAME          play through this device instead of the current default
-  --no-default           do not make \"No Music\" the default output
+  --no-default           do not make \"No Music\" the default output (Linux)
 
 clean:
   -o, --out FILE         name of the result (default: FILE.nomusic.EXT)
@@ -75,6 +76,9 @@ pub struct Opts {
     pub delay: f32,
     pub output: Option<String>,
     pub set_default: bool,
+    /// Live mode ends when its input is closed. The app uses this.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    pub tied: bool,
     pub out: Option<String>,
     pub overwrite: bool,
     pub port: u16,
@@ -105,6 +109,7 @@ impl Opts {
             delay: 1.0,
             output: None,
             set_default: true,
+            tied: false,
             out: None,
             overwrite: false,
             port: 8765,
@@ -134,6 +139,7 @@ impl Opts {
                 "--threads" => o.threads = number(&a, &val()?, 1.0, 64.0)? as usize,
                 "--delay" => o.delay = number(&a, &val()?, 0.2, 5.0)?,
                 "--output" => o.output = Some(val()?),
+                "--tied" => o.tied = true,
                 "--no-default" => o.set_default = false,
                 "-o" | "--out" => o.out = Some(val()?),
                 "--overwrite" => o.overwrite = true,

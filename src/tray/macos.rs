@@ -3,48 +3,14 @@
 
 use super::{icon, status, words};
 use crate::app::{App, LIVE};
-use std::ffi::{c_char, c_void, CString};
+use crate::objc::*;
+use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicPtr, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
 
-type Id = *mut c_void;
-
-#[link(name = "objc")]
-extern "C" {
-    fn objc_getClass(name: *const c_char) -> Id;
-    fn sel_registerName(name: *const c_char) -> Id;
-    fn objc_allocateClassPair(parent: Id, name: *const c_char, extra: usize) -> Id;
-    fn objc_registerClassPair(class: Id);
-    fn class_addMethod(class: Id, name: Id, code: *const c_void, types: *const c_char) -> i8;
-    fn objc_autoreleasePoolPush() -> *mut c_void;
-    fn objc_autoreleasePoolPop(pool: *mut c_void);
-    fn objc_msgSend();
-}
-
 #[link(name = "AppKit", kind = "framework")]
 extern "C" {}
-
-/// Sends a message: `send!(object, "name:", value: Type => Result)`.
-macro_rules! send {
-    ($to:expr, $name:literal $(, $v:expr => $t:ty)* ; $r:ty) => {{
-        let f: extern "C" fn(Id, Id $(, $t)*) -> $r = std::mem::transmute(objc_msgSend as *const c_void);
-        f($to, sel($name) $(, $v)*)
-    }};
-}
-
-unsafe fn sel(name: &str) -> Id {
-    sel_registerName(CString::new(name).unwrap().as_ptr())
-}
-
-unsafe fn class(name: &str) -> Id {
-    objc_getClass(CString::new(name).unwrap().as_ptr())
-}
-
-unsafe fn text(s: &str) -> Id {
-    let c = CString::new(s).unwrap();
-    send!(class("NSString"), "stringWithUTF8String:", c.as_ptr() => *const c_char; Id)
-}
 
 static APP: OnceLock<Arc<App>> = OnceLock::new();
 static ITEM: AtomicPtr<c_void> = AtomicPtr::new(null_mut());

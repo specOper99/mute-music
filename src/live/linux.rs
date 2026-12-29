@@ -6,28 +6,20 @@
 //! behind. The visible device is a PipeWire filter whose only job is to tell
 //! players how long the processing takes, so they delay the picture to match.
 
-use crate::pace::{tune, Load};
-use crate::{opts::Opts, to_bytes, to_frames, Engine, Res};
-use mute_music::stream::{Config, Frame, RATE};
+use super::{secs, stop_on_signals, Feed, Work};
+use crate::{opts::Opts, to_bytes, to_frames, Res};
+use mute_music::stream::Frame;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering::*};
-use std::sync::{mpsc, Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::{mpsc, Arc};
+use std::time::Duration;
 
 const NAME: &str = "mute-music";
 const TITLE: &str = "No Music";
 
-static STOP: AtomicBool = AtomicBool::new(false);
-
 extern "C" {
-    fn signal(sig: i32, handler: usize) -> usize;
     fn prctl(op: i32, a: usize, b: usize, c: usize, d: usize) -> i32;
-}
-
-extern "C" fn on_signal(_: i32) {
-    STOP.store(true, Relaxed);
 }
 
 /// Starts a helper that is stopped by the system if this program dies.
@@ -133,13 +125,6 @@ context.modules = [
     )
 }
 
-struct Input {
-    frames: Vec<Frame>,
-    /// Samples captured since the start; doubles as the clock of the speakers.
-    total: u64,
-    ended: bool,
-}
-
 pub fn run(o: &Opts) -> Res<()> {
     let speakers = match &o.output {
         Some(s) => s.clone(),
@@ -149,28 +134,8 @@ pub fn run(o: &Opts) -> Res<()> {
     if speakers == NAME {
         return Err("live mode is already running (its device is the default output)".into());
     }
-    let engine = Engine::open(o)?;
-    let mut cfg = o.cfg;
-    if !o.fixed && o.delay >= 1.75 && cfg.remove_singing {
-        // There is time to hear more of what follows, which improves quality.
-        cfg.lookahead = Config::files().lookahead;
-    }
-    let (cfg, p, cost) = tune(&engine, cfg, o.delay, o.fixed);
-    if o.cfg.strong && !cfg.strong {
-        eprintln!("The graphics chip is too slow or too busy for the strong model at this delay; using the usual voice models.");
-    }
-    let mut r = engine.remover(cfg);
-    let secs = |n: usize| n as f32 / RATE as f32;
-    if cost > 1.8 {
-        eprintln!("Warning: this computer is probably too slow for live use ({cost:.1} s per step).");
-    }
-
-    // SAFETY: the handler only stores to an atomic.
-    unsafe {
-        for sig in [1, 2, 15] {
-            signal(sig, on_signal as *const () as usize);
-        }
-    }
+    let work = Work::prepare(o)?;
+    stop_on_signals();
     let raw = ["--raw", "--rate", "44100", "--channels", "2", "--format", "f32", "--latency", "20ms"];
     let mut kids = Children(vec![]);
     let mut player = spawn(
@@ -203,7 +168,7 @@ pub fn run(o: &Opts) -> Res<()> {
 
     let dir = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, Into::into);
     let conf = dir.join(format!("mute-music-{}.conf", std::process::id()));
-    std::fs::write(&conf, filter_config(secs(p.delay)))?;
+    std::fs::write(&conf, filter_config(secs(work.plan.delay)))?;
     kids.0.push(spawn(Command::new("pipewire").arg("-c").arg(&conf).stdin(Stdio::null()))?);
     let ready = (0..50).any(|_| {
         std::thread::sleep(Duration::from_millis(100));
@@ -216,35 +181,26 @@ pub fn run(o: &Opts) -> Res<()> {
     let _default = if o.set_default { Some(DefaultSink::take()?) } else { None };
 
     println!("\"{TITLE}\" is running. Sound goes to: {speakers}");
-    println!(
-        "Delay {:.2} s (players that support it shift the video to match). Each step takes {:.0} ms of every {:.0} ms.",
-        secs(p.delay), cost * 1e3, secs(p.step) * 1e3
-    );
+    println!("{}", work.saying("players that support it shift the video to match"));
     if o.set_default {
         println!("It is now the default output. Press Ctrl+C to stop and go back.");
     } else {
         println!("Choose \"{TITLE}\" as the output of any app. Press Ctrl+C to stop.");
     }
 
-    let shared = Arc::new((Mutex::new(Input { frames: vec![], total: 0, ended: false }), Condvar::new()));
-    let feed = shared.clone();
+    let feed = Arc::new(Feed::default());
+    let into = feed.clone();
     std::thread::spawn(move || {
         let mut buf = vec![0u8; 8 * 512];
         let mut have = 0;
         loop {
             let n = from_apps.read(&mut buf[have..]).unwrap_or(0);
-            let mut q = feed.0.lock().unwrap();
             if n == 0 {
-                q.ended = true;
-                feed.1.notify_one();
-                return;
+                return into.end("the connection to PipeWire was closed");
             }
             have += n;
             let whole = have / 8 * 8;
-            to_frames(&buf[..whole], &mut q.frames);
-            q.total += whole as u64 / 8;
-            feed.1.notify_one();
-            drop(q);
+            into.push(|frames| to_frames(&buf[..whole], frames));
             buf.copy_within(whole..have, 0);
             have -= whole;
         }
@@ -261,82 +217,19 @@ pub fn run(o: &Opts) -> Res<()> {
         }
     });
 
-    let mut ledger = Ledger::default();
-    let mut late = 0u32;
-    let mut load = Load::new(cfg);
-    let mut next_note = Instant::now() + Duration::from_secs(5);
-    loop {
-        let mut q = shared.0.lock().unwrap();
-        while q.frames.len() < p.step && !q.ended && !STOP.load(Relaxed) {
-            q = shared.1.wait_timeout(q, Duration::from_millis(200)).unwrap().0;
-        }
-        if STOP.load(Relaxed) {
-            break;
-        }
-        if q.ended {
-            return Err("the connection to PipeWire was closed".into());
-        }
-        // Not from `cfg`: a lighter setting may be in use.
-        let n = r.cfg.next_step(q.frames.len(), p.step);
-        let input: Vec<Frame> = q.frames.drain(..n).collect();
-        drop(q);
-        let mut out = Vec::with_capacity(n);
-        let took = Instant::now();
-        r.step(&input, &mut out);
-        load.after_step(&mut r.cfg, took.elapsed().as_secs_f32() / secs(n));
-        let now = shared.0.lock().unwrap().total;
-        if ledger.sent == 0 {
-            // Some of the buffer time has already passed; wait out the rest.
-            ledger.sent = (p.buffer as u64).max(now);
-            tx.send(vec![[0.0; 2]; (ledger.sent - now) as usize])?;
-        }
-        let skip = ledger.send(out.len() as u64, now);
-        if skip > 0 {
-            late += 1;
-            out.drain(..skip as usize);
-        }
+    work.run(&feed, true, |out| {
         if writer.is_finished() || tx.send(out).is_err() {
             return Err("the connection to the speakers was closed".into());
         }
-        if late > 0 && Instant::now() > next_note {
-            eprintln!("The computer was too busy {late} time(s); try a longer --delay.");
-            (late, next_note) = (0, Instant::now() + Duration::from_secs(30));
-        }
-    }
+        Ok(())
+    })?;
     println!("\nStopped.");
     Ok(())
-}
-
-/// Keeps the delay constant. The speakers use up samples exactly as fast as
-/// new ones are captured, so if more were captured than were ever sent, the
-/// speakers ran dry. What should have played by then is dropped; otherwise
-/// every hiccup would push sound and picture further apart.
-#[derive(Default)]
-struct Ledger {
-    /// Position on the capture clock up to which the speakers have sound.
-    sent: u64,
-}
-
-impl Ledger {
-    /// Returns how many of `n` new samples are already too late.
-    fn send(&mut self, n: u64, captured: u64) -> u64 {
-        let late = captured.saturating_sub(self.sent).min(n);
-        self.sent += n;
-        late
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn ledger_drops_only_what_is_late() {
-        let mut l = Ledger { sent: 1000 };
-        assert_eq!(l.send(500, 900), 0);
-        assert_eq!(l.send(500, 1700), 200);
-        assert_eq!(l.send(500, 9000), 500);
-    }
 
     #[test]
     fn reads_device_names() {

@@ -15,6 +15,13 @@ cat > "$2/Contents/Info.plist" <<X
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>LSMinimumSystemVersion</key><string>11.0</string>
 <key>LSUIElement</key><true/>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>NSAudioCaptureUsageDescription</key><string>Mute Music listens to what this Mac plays, removes the music and plays the rest. Nothing leaves your Mac.</string>
 </dict></plist>
+X
+mkdir -p "$2/Contents/Resources/ar.lproj" "$2/Contents/Resources/en.lproj"
+echo '"CFBundleName" = "Mute Music";' > "$2/Contents/Resources/en.lproj/InfoPlist.strings"
+cat > "$2/Contents/Resources/ar.lproj/InfoPlist.strings" <<X
+"NSAudioCaptureUsageDescription" = "يستمع البرنامج إلى ما يشغّله جهازك، فيزيل الموسيقى ويُسمعك الباقي. ولا يخرج شيء من جهازك.";
 X
 codesign --force --sign - "$2"

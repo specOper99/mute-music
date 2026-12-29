@@ -1,10 +1,12 @@
 //! Command line for mute-music.
 #![allow(clippy::chunks_exact_to_as_chunks, clippy::too_many_arguments)]
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod live;
 mod app;
 mod media;
+#[cfg(target_os = "macos")]
+mod objc;
 mod opts;
 mod pace;
 mod serve;
@@ -35,6 +37,8 @@ fn main() {
     let r = match o.command.as_str() {
         "app" => app::run(&o),
         "live" => live(&o),
+        #[cfg(windows)]
+        "live-guard" => live::guard(&o),
         "clean" => clean(&o),
         "serve" => serve::run(&o),
         "pipe" => pipe(&o),
@@ -99,14 +103,14 @@ impl Engine {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn live(o: &Opts) -> Res<()> {
     live::run(o)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn live(_: &Opts) -> Res<()> {
-    Err("live mode needs Linux with PipeWire. Use 'mute-music serve' and clean a browser tab instead".into())
+    Err("live mode does not exist for this system. Use 'mute-music serve' and clean a browser tab instead".into())
 }
 
 fn clean(o: &Opts) -> Res<()> {
