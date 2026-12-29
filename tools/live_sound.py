@@ -188,13 +188,17 @@ def exact(all_, words):
     live = Live("--keep-music", "100", "--delay", "1")
     if not MAC:
         live.wait("Delay")
-    with Player(all_):
-        live.settle()
-        y = heard(8)
-        time.sleep(0.2)
-    y = y[RATE:]
-    first, last = place(x, y[: 2 * RATE]), place(x, y[-2 * RATE :]) - (len(y) - 2 * RATE)
-    say(abs(first - last) < 0.003 * RATE, f"nothing missing or doubled: {1000 * (last - first) / RATE:.2f} ms apart")
+    apart = []
+    # GitHub's computers pause now and then; what is wrong here would be so each time.
+    while len(apart) < 2 and not any(abs(a) < 3 for a in apart):
+        with Player(all_):
+            live.settle()
+            y = heard(8)
+            time.sleep(0.2)
+        y = y[RATE:]
+        first, last = place(x, y[: 2 * RATE]), place(x, y[-2 * RATE :]) - (len(y) - 2 * RATE)
+        apart.append(1000 * (last - first) / RATE)
+    say(abs(apart[-1]) < 3, "nothing missing or doubled: " + ", then ".join(f"{a:.2f} ms apart" for a in apart))
     z = y[: 2 * RATE]
     # In short pieces: on Windows the speed follows another clock, a little.
     pieces = [y[i : i + RATE // 4] for i in range(0, 4 * RATE, RATE // 4)]

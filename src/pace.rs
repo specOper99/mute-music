@@ -121,8 +121,8 @@ pub fn tune(engine: &Engine, cfg: Config, want: Option<f32>, fixed: bool) -> (Co
     // The strong model needs that long; who asks for it wants its voices.
     let want = if cfg.strong { want.unwrap_or(USUAL).max(USUAL) } else { want.unwrap_or(USUAL) };
     let mut sizes = vec![cfg.size];
-    if cfg.size == Size::Full && !cfg.remove_singing {
-        sizes.push(Size::Small);
+    while let Some(size) = lighter(&Config { size: sizes[sizes.len() - 1], ..cfg }) {
+        sizes.push(size);
     }
     let mut windows = vec![cfg.window];
     if !fixed && cfg.finds_music() {
@@ -174,6 +174,16 @@ pub fn tune(engine: &Engine, cfg: Config, want: Option<f32>, fixed: bool) -> (Co
     }
     let cost = measure(&mut engine.remover(cfg), cfg.max_step().min(RATE), 3);
     (cfg, plan(&cfg, want, cost), cost)
+}
+
+/// The next lighter size that makes a difference.
+fn lighter(cfg: &Config) -> Option<Size> {
+    match cfg.size {
+        Size::Full if cfg.finds_music() || cfg.voices_only => (!cfg.remove_singing).then_some(Size::Small),
+        Size::Full => Some(Size::Middle),
+        Size::Middle => Some(Size::Small),
+        Size::Small => None,
+    }
 }
 
 /// Part of the time that is spent working.
@@ -287,8 +297,8 @@ impl Load {
             self.slow = 0;
             if cfg.strong {
                 cfg.strong = false;
-            } else if cfg.size == Size::Full {
-                cfg.size = Size::Small;
+            } else if let Some(size) = lighter(cfg) {
+                cfg.size = size;
             } else if cfg.finds_music() && !cfg.remove_singing {
                 cfg.more_sounds = false;
             } else {
@@ -328,6 +338,12 @@ mod tests {
         l.retry = Duration::ZERO;
         l.after_step(&mut cfg, 0.2);
         assert_eq!((cfg.size, cfg.more_sounds), (Size::Full, true));
+        let mut cfg = Config::live();
+        let mut l = Load::new(cfg);
+        for size in [Size::Middle, Size::Small, Size::Small] {
+            (0..2).for_each(|_| l.after_step(&mut cfg, 0.9));
+            assert_eq!(cfg.size, size);
+        }
     }
 
     #[test]

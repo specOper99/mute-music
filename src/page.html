@@ -109,7 +109,7 @@ const AR = {
   "Voices and sounds": "الأصوات كلها", "the usual choice": "الاختيار المعتاد", "Voices only": "البشرية فقط", "least music": "أقل موسيقى", "More sounds": "أصوات أكثر", "lets more music through": "تتسرب موسيقى أكثر", "No singing": "بلا غناء", "speech and sounds": "كلام وسائر الأصوات",
   "2 seconds": "ثانيتان", "cleaner": "أنقى", "4 seconds": "أربع ثوانٍ", "cleanest": "الأنقى", "Volume": "مستوى الصوت", "Show the picture": "إظهار الصورة",
   "Changing over; you keep hearing the earlier choice until then.": "جارٍ التبديل، وتسمع الاختيار السابق إلى حينه.",
-  "To keep up, this computer uses the light quality.": "يستخدم هذا الحاسوب الجودة الخفيفة ليواكب الصوت.", "To keep up, this computer uses the normal quality.": "يستخدم هذا الحاسوب الجودة العادية ليواكب الصوت.", "Stop": "إيقاف", "Full screen": "ملء الشاشة", "Those who listen to the word and follow the best of it. Quran 39:18": "سورة الزمر، الآية ١٨",
+  "To keep up, this computer uses the light quality.": "يستخدم هذا الحاسوب الجودة الخفيفة ليواكب الصوت.", "To keep up, this computer uses a middle quality.": "يستخدم هذا الحاسوب جودة متوسطة ليواكب الصوت.", "To keep up, this computer uses the normal quality.": "يستخدم هذا الحاسوب الجودة العادية ليواكب الصوت.", "Stop": "إيقاف", "Full screen": "ملء الشاشة", "Those who listen to the word and follow the best of it. Quran 39:18": "سورة الزمر، الآية ١٨",
   "Music is off. Voices are on.": "الموسيقى مكتومة، والأصوات مسموعة.", "Getting ready…": "جارٍ التحضير…", "Everything plays as usual": "كل شيء يعمل كالمعتاد",
   "Press to remove music from everything this computer plays": "اضغط لإزالة الموسيقى من كل ما يشغّله هذا الحاسوب", "That did not work": "لم ينجح ذلك", "The app has ended. You can close this window.": "انتهى التطبيق، ويمكنك إغلاق هذه النافذة.",
   "Sound arrives {0} s late; players shift the picture to match if they can.": "يتأخر الصوت {0} ثانية، ويؤخر المشغّل الصورة لتطابقه إن استطاع.",
@@ -347,7 +347,7 @@ const lag = me => { const c = me.now || me.next; return (c.delay + c.s.trail) / 
 function report(me) {
   if (!me.on || !me.now || me.busy || me.next || me.trouble) return;
   const {s, asked, gaps} = me.now, said = [t("Listening, {0} s behind the tab.", lag(me).toFixed(1))];
-  if (s.quality != asked && s.quality != "strong" && asked != "small") said.push(t(s.quality == "small" ? "To keep up, this computer uses the light quality." : "To keep up, this computer uses the normal quality."));
+  if (s.quality != asked && s.quality != "strong" && asked != "small") said.push(t({small: "To keep up, this computer uses the light quality.", middle: "To keep up, this computer uses a middle quality."}[s.quality] || "To keep up, this computer uses the normal quality."));
   if (gaps > 3) said.push(t("The sound is breaking up; this computer or the network is too slow."));
   say(said.join(" "));
 }

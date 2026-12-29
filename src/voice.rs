@@ -16,6 +16,8 @@ use std::cell::RefCell;
 pub enum Size {
     /// A quarter of the work, a little more music left.
     Small,
+    /// For [`crate::stream::Remover`]: the small one, checked like the full one.
+    Middle,
     Full,
 }
 
@@ -404,7 +406,7 @@ impl Memory {
 impl Voice {
     pub fn new(size: Size) -> Voice {
         match size {
-            Size::Small => Self::load(include_bytes!("../model/voice-small.bin"), 2048, 12 * SHORT, 1.028, false),
+            Size::Small | Size::Middle => Self::load(include_bytes!("../model/voice-small.bin"), 2048, 12 * SHORT, 1.028, false),
             Size::Full => Self::load(include_bytes!("../model/voice.bin"), 3072, 15 * SHORT, 1.009, false),
         }
     }

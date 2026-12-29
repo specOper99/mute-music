@@ -544,7 +544,7 @@ impl Server {
             cfg.size = Size::Small;
             cfg.strong = false;
         }
-        let quality = if cfg.strong { "strong" } else if cfg.size == Size::Small { "small" } else { "normal" };
+        let quality = if cfg.strong { "strong" } else { ["small", "middle", "normal"][cfg.size as usize] };
         let id = new_id();
         let s = Session { remover: Mutex::new((self.engine.remover(cfg), Load::new(cfg))), touched: Mutex::new(Instant::now()) };
         all.insert(id.clone(), Arc::new(s));

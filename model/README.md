@@ -33,7 +33,20 @@ SHA-256 of the originals:
 
 **Changed:** numbers are rounded to about 8 bits and compressed
 (`tools/weights.py`), and each normalisation is merged into one scale and one
-offset.
+offset. The largest matrices, which mix all frequencies of the full picture, are
+slimmed: many of their hidden units do nearly the same, so only those are kept
+that explain the others best, and the numbers after them are fitted again (least
+squares, on 40 to 48 pieces of sound at four volumes that are not used for measuring,
+and on noise). Units before and after:
+
+| | First block | Last block | Last but one |
+|---|---|---|---|
+| `voice.bin` | 384, 336 | 384, 144 | |
+| `voice-small.bin` | 256, 224 | 256, 112 | |
+| `sounds.bin` | 256, 144 | 256, 64 | 128, 96 |
+
+On the 72 mixes of the main README that changed the music left by -0.09 ± 0.06 dB
+and the clarity by -0.02 ± 0.08 dB, for 8 % less work.
 
 **Licence: not clearly stated.** The download page names none. The UVR README
 asks developers who use "UVR's code or models" to "honor the MIT license by
@@ -46,7 +59,7 @@ before you publish or sell a program that contains these files.
   KUIELab (Woosung Choi and others) for the network design
   (<https://github.com/kuielab/mdx-net>, MIT).
 
-To rebuild (needs numpy and onnxruntime):
+To make the files as they were before the slimming (needs numpy and onnxruntime):
 
     python tools/export_voice.py Kim_Vocal_2.onnx model/voice.bin tests/data/voice.bin
     python tools/export_voice.py UVR_MDXNET_2_9682.onnx model/voice-small.bin tests/data/voice-small.bin

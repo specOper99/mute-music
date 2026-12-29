@@ -174,7 +174,7 @@ fn bench(o: &Opts) -> Res<()> {
     threads.sort();
     threads.dedup();
     println!("Share of real time in live mode (below 70 % is good), and speed for files.");
-    println!("threads   all sounds: full   small   more sounds: full   small   voices only: full   small   files");
+    println!("threads   all sounds: full  middle   small   more sounds: full   small   voices only: full   small   files");
     for n in threads.into_iter().filter(|&n| n <= std::thread::available_parallelism().map_or(1, |n| n.get())) {
         let e = Engine::new(n);
         let time = |cfg: Config, step: usize| {
@@ -189,13 +189,13 @@ fn bench(o: &Opts) -> Res<()> {
         let live = |c: Config| {
             // The steps live mode takes when it is free to choose.
             let step = c.good_steps(true).get(1).copied().unwrap_or(RATE / 2);
-            [Size::Full, Size::Small].map(|size| time(Config { size, ..c }, step) / step as f32 * RATE as f32 * 100.0)
+            [Size::Full, Size::Middle, Size::Small].map(|size| time(Config { size, ..c }, step) / step as f32 * RATE as f32 * 100.0)
         };
-        let [a, b] = live(Config::live());
-        let [e1, e2] = live(Config { more_sounds: true, ..Config::live() });
-        let [c, d] = live(Config { voices_only: true, ..Config::live() });
+        let [a, m, b] = live(Config::live());
+        let [e1, _, e2] = live(Config { more_sounds: true, ..Config::live() });
+        let [c, _, d] = live(Config { voices_only: true, ..Config::live() });
         let file = 2.0 / time(Config::files(), RATE * 2);
-        println!("{n:7}   {a:14.0} %   {b:3.0} %   {e1:15.0} %   {e2:3.0} %   {c:15.0} %   {d:3.0} %   {file:4.1}x");
+        println!("{n:7}   {a:14.0} %   {m:3.0} %   {b:3.0} %   {e1:15.0} %   {e2:3.0} %   {c:15.0} %   {d:3.0} %   {file:4.1}x");
     }
     Ok(())
 }

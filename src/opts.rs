@@ -32,9 +32,12 @@ Options:
   --more-sounds          keep more of the deep and quiet sounds that can go with
                          the music while nobody speaks, but let more music
                          through and need more work
-  --small                use only small networks: a sixth of the work, a little
-                         more music left. Live mode picks this by itself if the
-                         full setting takes too long for the delay
+  --middle               use the small networks only, three times: half of the
+                         work, a little more music left. Live mode picks this,
+                         or --small, by itself if the full setting takes too
+                         long for the delay
+  --small                use one small network once: a fifth of the work, more
+                         music left
   --remove-singing       treat singing as music: songs go mostly quiet
   --threads N            processor threads to use (default: half of them, up
                          to 8)
@@ -133,6 +136,7 @@ impl Opts {
                 "--version" => o.command = "version".into(),
                 "--keep-music" => o.cfg.music = number(&a, &val()?, 0.0, 100.0)? / 100.0,
                 "--small" => o.cfg.size = Size::Small,
+                "--middle" => o.cfg.size = Size::Middle,
                 "--voices-only" => o.cfg.voices_only = true,
                 "--strong" => o.cfg.strong = true,
                 "--strong-file" => (o.cfg.strong, o.strong) = (true, val()?.into()),
@@ -164,8 +168,8 @@ impl Opts {
                 _ => o.args.push(a),
             }
         }
-        if o.cfg.strong && (o.cfg.more_sounds || o.cfg.remove_singing || o.cfg.size == Size::Small) {
-            return Err("use --strong without --small, --more-sounds or --remove-singing".into());
+        if o.cfg.strong && (o.cfg.more_sounds || o.cfg.remove_singing || o.cfg.size != Size::Full) {
+            return Err("use --strong without --small, --middle, --more-sounds or --remove-singing".into());
         }
         o.cfg.voices_only |= o.cfg.strong;
         let base = if o.command == "live" { Config::live() } else { Config::files() };

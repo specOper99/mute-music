@@ -68,7 +68,8 @@ pub struct Config {
     /// How much of the music is left in: 0 removes it, 1 changes nothing.
     pub music: f32,
     /// Which network finds the voices. With `Full`, the small one is asked too,
-    /// and only what both of them hear counts.
+    /// and only what both of them hear counts. `Small` asks only one network, once,
+    /// if all sounds are kept.
     pub size: Size,
     /// Keep nothing but voices: no footsteps, doors or applause.
     pub voices_only: bool,
@@ -195,7 +196,7 @@ pub struct Nets {
 impl Nets {
     fn voice(&self, size: Size) -> &Voice {
         match size {
-            Size::Small => &self.small,
+            Size::Small | Size::Middle => &self.small,
             Size::Full => &self.full,
         }
         .get_or_init(|| Voice::new(size))
@@ -419,7 +420,7 @@ impl Remover {
         let from = start.max(from) - from;
         let (later, first) = (self.later, from.saturating_sub(N / 2));
         let [full, small, ..] = &mut self.known;
-        if self.cfg.size == Size::Small {
+        if self.cfg.size != Size::Full {
             self.nets.voice(Size::Small).extract(&self.pool, &mut self.voice_work, Some((small, later)), x, first, &mut self.voices_new);
         } else {
             self.nets.voice(Size::Full).extract(&self.pool, &mut self.voice_work, Some((full, later)), x, first, &mut self.voices_new);
@@ -642,7 +643,7 @@ mod tests {
         let x: Vec<Frame> = (0..200_000).map(|i| [(i as f32 * 0.05).sin() * 0.2; 2]).collect();
         let (nets, pool) = (Arc::<Nets>::default(), Arc::new(Pool::new(8)));
         let small = Config { size: Size::Small, ..Config::live() };
-        for cfg in [Config::live(), small, Config { voices_only: true, ..small }, Config { more_sounds: true, passes: 1, ..small }, Config { size: Size::Small, ..Config::files() }] {
+        for cfg in [Config::live(), small, Config { size: Size::Middle, ..small }, Config { voices_only: true, ..small }, Config { more_sounds: true, passes: 1, ..small }, Config { size: Size::Small, ..Config::files() }] {
             let mut out = vec![];
             let mut r = Remover::new(nets.clone(), pool.clone(), cfg);
             r.step(&x[..cfg.max_step()], &mut out);
