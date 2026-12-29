@@ -4,7 +4,7 @@
 
 The computer needs a virtual sound card that gives back what is played to it, as
 its only output, and ffmpeg with ffplay. This changes volumes and starts and stops
-programs, so it runs only there. Needs numpy.
+programs, so it runs only there. Needs numpy, and sounddevice on the Mac.
 """
 import json, math, os, re, subprocess, sys, tempfile, threading, time, urllib.request, wave
 import numpy as np
@@ -12,7 +12,7 @@ import numpy as np
 MAC = sys.platform == "darwin"
 RATE = 48000
 PROGRAM = os.path.abspath(sys.argv[1])
-TMP = os.environ.get("KEEP") or tempfile.mkdtemp()
+TMP = tempfile.mkdtemp()
 at = lambda name: os.path.join(TMP, name)
 
 
@@ -25,8 +25,9 @@ def write(name, x):
 
 
 def read(path):
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-f", "f32le", "-ac", "1", "-ar", str(RATE), "-"], stdout=subprocess.PIPE, check=True).stdout
-    return np.frombuffer(raw, "<f4").astype(float)
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-f", "f32le", "-ac", "2", "-ar", str(RATE), "-"], stdout=subprocess.PIPE, check=True).stdout
+    # Not mixed by ffmpeg, which makes the sum of both sides 3 dB louder.
+    return np.frombuffer(raw, "<f4").reshape(-1, 2).mean(1).astype(float)
 
 
 def speech(seconds):
@@ -76,9 +77,18 @@ class Player:
 
 def heard(seconds):
     """What comes out of the speakers from now on."""
+    if MAC:
+        # Not with ffmpeg: on a busy Mac it loses pieces of what it records.
+        import sounddevice
+
+        with sounddevice.InputStream(RATE, device="BlackHole 2ch", channels=2, latency=1.0) as s:
+            got = [s.read(RATE // 10) for _ in range(seconds * 10)]
+        if lost := sum(over for _, over in got):
+            print(f"   the recorder itself lost sound {lost} times", flush=True)
+        return np.concatenate([x for x, _ in got]).mean(1).astype(float)
     out = at("heard.wav")
-    source = ["-f", "avfoundation", "-i", ":BlackHole 2ch"] if MAC else ["-f", "dshow", "-audio_buffer_size", "50", "-i", "audio=CABLE Output (VB-Audio Virtual Cable)"]
-    subprocess.run(["ffmpeg", "-v", "error", "-y", *source, "-t", str(seconds), "-ac", "1", "-ar", str(RATE), "-c:a", "pcm_f32le", out], check=True, stdin=subprocess.DEVNULL, timeout=seconds + 30)
+    source = ["-f", "dshow", "-audio_buffer_size", "50", "-i", "audio=CABLE Output (VB-Audio Virtual Cable)"]
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *source, "-t", str(seconds), "-ac", "2", "-ar", str(RATE), "-c:a", "pcm_f32le", out], check=True, stdin=subprocess.DEVNULL, timeout=seconds + 30)
     return read(out)
 
 
@@ -181,7 +191,7 @@ def exact(all_, words):
 def removes(all_, words):
     x, w, m = read(all_), read(words), read(at("tones.wav"))
     # GitHub's Macs are slow.
-    live = Live(*(os.environ.get("HOW") or "--delay 2 --small").split())
+    live = Live(*"--delay 2 --small".split())
     if not MAC:
         live.wait("Delay")
     with Player(all_):
@@ -209,8 +219,6 @@ def removes(all_, words):
     say(len(voice) >= 4 and np.median(voice) > 0.85 * np.median(file), f"the voice stays: {100 * np.median(voice):.0f} %, in a file {100 * np.median(file):.0f} % ({len(voice)} pieces)")
     say(np.median(left) < 0.1, f"the tones go: {100 * np.median(left):.1f} % left")
     say(jumps <= 2, f"in one piece: {jumps} gaps")
-    if os.environ.get("KEEP"):
-        os.replace(at("heard.wav"), at(f"heard-{time.time():.0f}.wav"))
     live.stop()
     if MAC:
         return
