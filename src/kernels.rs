@@ -203,7 +203,7 @@ pub fn matmul(a: &[f32], sa: usize, rows: usize, m: usize, b: &[f32], n: usize, 
 }
 
 /// Rows of the packed matrix that [`mix`] works on at a time.
-const MIX: usize = 12;
+pub const MIX: usize = 12;
 /// Longest piece of a sum that [`mix`] does in one go, to stay in the fast cache.
 const MIX_PART: usize = 512;
 
@@ -228,9 +228,9 @@ fn mix_body<L: Lane>(
     const R: usize = MIX / 2;
     assert!(c.is_multiple_of(NR) && (plus.is_empty() || plus.len() >= n * c));
     assert!(x.len() >= m * c && out.len() >= n * c && w.len() >= m * n.next_multiple_of(MIX));
-    assert!(k.len() >= c && b.len() >= c);
+    assert!(k.is_empty() || k.len() >= c && b.len() >= c);
     for from in (0..m).step_by(MIX_PART) {
-        let (len, last) = ((m - from).min(MIX_PART), from + MIX_PART >= m);
+        let (len, last) = ((m - from).min(MIX_PART), from + MIX_PART >= m && !k.is_empty());
         for row in (0..n).step_by(R) {
             let rows = R.min(n - row);
             for p in (0..c).step_by(NR) {
@@ -252,12 +252,11 @@ fn mix_body<L: Lane>(
                         w = w.wrapping_add(MIX);
                         x = x.wrapping_add(c);
                     }
-                    let (k, b) = (L::load(k.as_ptr().add(p)), L::load(b.as_ptr().add(p)));
                     for (r, acc) in acc.iter().enumerate().take(rows) {
                         let at = (row + r) * c + p;
                         let mut v = *acc;
                         if last {
-                            v = v.times_plus(k, b).positive();
+                            v = v.times_plus(L::load(k.as_ptr().add(p)), L::load(b.as_ptr().add(p))).positive();
                             if !plus.is_empty() {
                                 v = v.plus(L::load(plus.as_ptr().add(at)));
                             }
@@ -278,10 +277,10 @@ fn mix512(x: &[f32], c: usize, m: usize, w: &[f32], n: usize, k: &[f32], b: &[f3
     use std::arch::x86_64::*;
     assert!(c.is_multiple_of(NR) && (plus.is_empty() || plus.len() >= n * c));
     assert!(x.len() >= m * c && out.len() >= n * c && w.len() >= m * n.next_multiple_of(MIX));
-    assert!(k.len() >= c && b.len() >= c);
+    assert!(k.is_empty() || k.len() >= c && b.len() >= c);
     let zero = _mm512_setzero_ps();
     for from in (0..m).step_by(MIX_PART) {
-        let (len, last) = ((m - from).min(MIX_PART), from + MIX_PART >= m);
+        let (len, last) = ((m - from).min(MIX_PART), from + MIX_PART >= m && !k.is_empty());
         for row in (0..n).step_by(MIX) {
             let rows = MIX.min(n - row);
             for p in (0..c).step_by(NR) {
@@ -303,11 +302,11 @@ fn mix512(x: &[f32], c: usize, m: usize, w: &[f32], n: usize, k: &[f32], b: &[f3
                         w = w.add(MIX);
                         x = x.wrapping_add(c);
                     }
-                    let (k, b) = (_mm512_loadu_ps(k.as_ptr().add(p)), _mm512_loadu_ps(b.as_ptr().add(p)));
                     for (r, acc) in acc.iter().enumerate().take(rows) {
                         let o = out.as_mut_ptr().add((row + r) * c + p);
                         let mut v = *acc;
                         if last {
+                            let (k, b) = (_mm512_loadu_ps(k.as_ptr().add(p)), _mm512_loadu_ps(b.as_ptr().add(p)));
                             v = _mm512_max_ps(_mm512_fmadd_ps(v, k, b), zero);
                             if !plus.is_empty() {
                                 v = _mm512_add_ps(v, _mm512_loadu_ps(plus.as_ptr().add((row + r) * c + p)));
@@ -323,6 +322,7 @@ fn mix512(x: &[f32], c: usize, m: usize, w: &[f32], n: usize, k: &[f32], b: &[f3
 
 /// `out[n x c] = relu((w' * x) * k + b) + plus` for `x[m x c]` and an `m x n` matrix
 /// `w` made by [`pack_mix`]. `c` is a multiple of [`NR`]; `plus` may be empty.
+/// Without `k`, it is only `out = w' * x`.
 #[allow(clippy::too_many_arguments)]
 pub fn mix(x: &[f32], c: usize, m: usize, w: &[f32], n: usize, k: &[f32], b: &[f32], plus: &[f32], out: &mut [f32]) {
     #[cfg(target_arch = "x86_64")]
@@ -332,6 +332,25 @@ pub fn mix(x: &[f32], c: usize, m: usize, w: &[f32], n: usize, k: &[f32], b: &[f
     }
     mix_lanes(x, c, m, w, n, k, b, plus, out)
 }
+
+#[inline(always)]
+fn mix_end_body<L: Lane>(parts: &[&[f32]], k: &[f32], b: &[f32], out: &mut [f32]) {
+    let c = k.len();
+    assert!(c.is_multiple_of(NR) && b.len() == c && out.len().is_multiple_of(c));
+    assert!(parts.iter().all(|p| p.len() == out.len()));
+    // SAFETY: every index is within the lengths checked above.
+    unsafe {
+        for i in (0..out.len()).step_by(NR) {
+            let sum = parts.iter().fold(L::all(0.0), |s, p| s.plus(L::load(p.as_ptr().add(i))));
+            let (k, b) = (L::load(k.as_ptr().add(i % c)), L::load(b.as_ptr().add(i % c)));
+            sum.times_plus(k, b).positive().store(out.as_mut_ptr().add(i));
+        }
+    }
+}
+by_lane!(
+    /// Ends a [`mix`] whose sum was done in parts: `out = relu(sum * k + b)`.
+    mix_end = mix_end_body(parts: &[&[f32]], k: &[f32], b: &[f32], out: &mut [f32])
+);
 
 // Winograd's way to do 3 x 3 filters: squares of 6 x 6 inputs are changed so that
 // 36 plain products give 4 x 4 outputs, where the direct way needs 144.
@@ -942,6 +961,15 @@ mod tests {
             assert!((0..n * c).all(|i| (o[i] - want(i / c, i % c)).abs() < 1e-3));
             mix(&x, c, m, &w, n, &k, &b, &vec![2.0; n * c], &mut o);
             assert!((0..n * c).all(|i| (o[i] - 2.0 - want(i / c, i % c)).abs() < 1e-3));
+            // The same in two parts.
+            let half = m / 2;
+            let part = |from: usize, len: usize| {
+                let (w, mut o) = (pack_mix(len, n, |r, col| f((from + r) * n + col + 13)), vec![1.0; n * c]);
+                mix(&x[from * c..], c, len, &w, n, &[], &[], &[], &mut o);
+                o
+            };
+            mix_end(&[&part(0, half), &part(half, m - half)], &k, &b, &mut o);
+            assert!((0..n * c).all(|i| (o[i] - want(i / c, i % c)).abs() < 1e-3));
         }
     }
 

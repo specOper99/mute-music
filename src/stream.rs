@@ -7,7 +7,7 @@
 
 use crate::fft::{Cpx, Fft, N};
 use crate::net::{Net, Work, BINS, PASSES};
-use crate::pool::Pool;
+use crate::pool::{Pool, Shards};
 use crate::singing::Gate;
 use crate::strong::{self, Strong};
 use crate::voice::{self, Size, Voice};
@@ -466,41 +466,51 @@ impl Remover {
 
     /// Joins `voices_new` and `voices_two` into `voices_new` with `pick`, at every
     /// moment and frequency, from sample `from` on.
-    fn join(&mut self, from: usize, pick: impl Fn(Cpx, Cpx) -> Cpx) {
-        let (a, b) = (&mut self.voices_new, &self.voices_two);
-        let len = a.len();
-        let mut sum = vec![[0.0f32; 3]; len - from];
-        let (mut za, mut zb) = ([Cpx::default(); N], [Cpx::default(); N]);
-        for f in from / HOP..=len / HOP {
-            let at = (f * HOP) as isize - (N / 2) as isize;
+    fn join(&mut self, from: usize, pick: impl Fn(Cpx, Cpx) -> Cpx + Sync) {
+        let (a, b) = (&self.voices_new, &self.voices_two);
+        let (len, first) = (a.len(), from / HOP);
+        let frames = len / HOP + 1 - first;
+        let mut waves = vec![[Cpx::default(); N]; frames];
+        let to = Shards::new(&mut waves);
+        self.pool.run(frames, &|f| {
+            let at = ((first + f) * HOP) as isize - (N / 2) as isize;
             let place = |i: usize| {
                 let p = (at + i as isize).unsigned_abs();
                 if p < len { p } else { 2 * (len - 1) - p }
             };
+            // SAFETY: every task has its own frame.
+            let za = &mut unsafe { to.piece(f, 1) }[0];
+            let mut zb = [Cpx::default(); N];
             for i in 0..N {
                 let (p, h) = (place(i), self.hann[i]);
                 za[i] = Cpx { re: a[p][0] * h, im: a[p][1] * h };
                 zb[i] = Cpx { re: b[p][0] * h, im: b[p][1] * h };
             }
-            self.fft.forward(&mut za);
+            self.fft.forward(za);
             self.fft.forward(&mut zb);
             for k in 0..=N / 2 {
                 let j = (N - k) % N;
                 let (x, y) = (split([za[k], za[j]]), split([zb[k], zb[j]]));
                 [za[k], za[j]] = join(std::array::from_fn(|c| pick(x[c], y[c])));
             }
-            self.fft.inverse(&mut za);
-            for i in 0..N {
-                let p = at + i as isize - from as isize;
-                if let Some(s) = usize::try_from(p).ok().and_then(|p| sum.get_mut(p)) {
-                    let h = self.hann[i];
-                    *s = [s[0] + za[i].re * h, s[1] + za[i].im * h, s[2] + h * h];
+            self.fft.inverse(za);
+        });
+        let (waves, a) = (&waves, &mut self.voices_new[from..]);
+        let to = Shards::new(a);
+        self.pool.run((len - from).div_ceil(HOP), &|hop| {
+            // SAFETY: every task writes its own samples.
+            let a = unsafe { to.piece(hop * HOP, HOP.min(len - from - hop * HOP)) };
+            for (i, a) in a.iter_mut().enumerate() {
+                let p = from + hop * HOP + i + N / 2 - first * HOP;
+                let mut s = [0.0; 3];
+                // The frames that reach this sample.
+                for f in (p + 1).saturating_sub(N).div_ceil(HOP)..=(p / HOP).min(frames - 1) {
+                    let (z, h) = (waves[f][p - f * HOP], self.hann[p - f * HOP]);
+                    s = [s[0] + z.re * h, s[1] + z.im * h, s[2] + h * h];
                 }
+                *a = [s[0] / s[2].max(1e-6), s[1] / s[2].max(1e-6)];
             }
-        }
-        for (a, s) in a[from..].iter_mut().zip(&sum) {
-            *a = [s[0] / s[2].max(1e-6), s[1] / s[2].max(1e-6)];
-        }
+        });
     }
 
     /// Removes music from what is left without the voices.
