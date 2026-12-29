@@ -156,13 +156,29 @@ def say(ok, text):
 failed, running = [], []
 
 
+def usual(all_, after):
+    """Everything plays as if live mode had never run: as loud, only once, and then nothing more."""
+    x = read(all_)
+    with Player(all_):
+        time.sleep(1.5)
+        z = heard(3)
+    here = x[place(x, z) :][: len(z)]
+    # A busy computer may lose a moment, but nothing may play twice.
+    say(-3 < level(z) - level(here) < 0.5, f"{after}, everything plays as usual: {level(z):.1f} of {level(here):.1f} dB")
+    time.sleep(1)
+    left = level(heard(1))
+    say(left < -80, f"{after}, silence when nothing plays: {left:.0f} dB")
+    if MAC and left > -80:
+        subprocess.run("ps axo pid,ppid,stat,command | grep -E 'afplay|mute-music' | grep -v grep", shell=True)
+
+
 def denied(all_, words):
     with Player(all_):
         live = Live()
         live.wait("Waiting for permission")
         time.sleep(1)
         x = heard(3)
-        say(level(x) > level(read(all_)) - 3, f"without permission everything plays as usual: {level(x):.1f} dB")
+        say(abs(level(x) - level(read(all_))) < 3, f"without permission everything plays as usual: {level(x):.1f} dB")
         live.stop()
 
 
@@ -220,12 +236,7 @@ def removes(all_, words):
     say(np.median(left) < 0.1, f"the tones go: {100 * np.median(left):.1f} % left")
     say(jumps <= 2, f"in one piece: {jumps} gaps")
     live.stop()
-    if MAC:
-        return
-    with Player(all_):
-        time.sleep(1.5)
-        z = heard(3)
-        say(level(z) > level(x) - 3, f"after the end everything plays as usual: {level(z):.1f} of {level(x):.1f} dB")
+    usual(all_, "after the end")
 
 
 def killed(all_, words):
@@ -237,12 +248,12 @@ def killed(all_, words):
         live.p.kill()
         time.sleep(2)
         z = heard(3)
-        say(level(z) > full - 3, f"killed, and everything plays as usual: {level(z):.1f} of {full:.1f} dB")
+        say(abs(level(z) - full) < 3, f"killed, and what plays goes on as usual: {level(z):.1f} of {full:.1f} dB")
+    usual(all_, "killed")
 
 
 def app(all_, words):
     """The app turns live mode on and off, and if it is killed, live mode ends too."""
-    full = level(read(all_))
     for how in ["quit", "killed"]:
         env = {**os.environ, "XDG_CONFIG_HOME": tempfile.mkdtemp()}
         p = subprocess.Popen([PROGRAM, "app", "--hidden", "--port", "0"], stdout=subprocess.PIPE, text=True, env=env)
@@ -253,9 +264,10 @@ def app(all_, words):
             r = urllib.request.Request(url + "api/app" + what, method=method, headers={"X-Mute-Music": "1"}, data=b"" if method == "POST" else None)
             return json.load(urllib.request.urlopen(r, timeout=10))
 
-        with Player(all_):
+        # GitHub's Macs sometimes need half a minute to start.
+        with Player(write("long.wav", np.tile(read(all_), 2))):
             ask("?on=1&quality=small&delay=2")
-            end, seen = time.time() + 35, []
+            end, seen = time.time() + 70, []
             while time.time() < end and "on" not in seen:
                 state = ask("", "GET")["state"]
                 seen += [state] if state not in seen else []
@@ -270,15 +282,11 @@ def app(all_, words):
             else:
                 p.kill()
                 time.sleep(4)
-        with Player(all_):
-            time.sleep(1)
-            z = heard(3)
-        say(level(z) > full - 3, f"app {how}, and everything plays as usual: {level(z):.1f} of {full:.1f} dB")
+        usual(all_, f"app {how}")
 
 
 def closed(all_, words):
     """A program that is closed while it is turned down must be back when it opens again."""
-    full = level(read(all_))
     for how in ["ended", "killed"]:
         live = Live()
         with Player(all_):
@@ -287,10 +295,7 @@ def closed(all_, words):
         time.sleep(1)
         live.stop() if how == "ended" else live.p.kill()
         time.sleep(2.5)
-        with Player(all_):
-            time.sleep(1)
-            z = heard(3)
-        say(level(z) > full - 3, f"opened again after live mode {how}: {level(z):.1f} of {full:.1f} dB")
+        usual(all_, f"opened again after live mode {how}")
 
 
 if os.environ.get("GITHUB_ACTIONS") != "true":
