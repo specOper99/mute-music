@@ -23,7 +23,8 @@ for voices only.
 
 * **An app that stays with you**: one switch, an icon in the taskbar, English and
   Arabic. Close the window and it keeps working.
-* **Live**, for everything a Linux computer plays, with the picture kept in step
+* **Live**, for everything your computer plays, on Linux, Windows and macOS. On
+  Linux the picture is kept in step too
 * **Files**: videos and recordings, without touching the picture
 * **For the whole household**: host the page on one computer, and every phone at
   home can clean its files there
@@ -36,8 +37,8 @@ card.
 | | Files | A browser tab, in Chrome or Edge | Everything the computer plays | App with taskbar icon |
 |---|---|---|---|---|
 | Linux (PC, ARM) | yes | yes | yes, with PipeWire | yes |
-| Windows (PC, ARM) | yes | yes | not yet | yes |
-| macOS 11 or newer | yes | yes | not yet | yes |
+| Windows (PC, ARM) | yes | yes | yes, from Windows 10 version 2004 | yes |
+| macOS 11 or newer | yes | yes | yes, from macOS 14.2 | yes |
 
 ## Install
 
@@ -105,21 +106,37 @@ until the new one is ready. That takes a few seconds the first time.
 
 Everything below works without the app, from a terminal.
 
-### Everything this computer plays (Linux with PipeWire)
+### Everything this computer plays
 
 ```bash
 mute-music live
 ```
 
-A new output device called **No Music** appears and becomes the default. Press
-Ctrl+C to stop; your previous output comes back. Nothing is installed or left
-behind.
+Press Ctrl+C to stop; then everything plays as before. Nothing is installed or
+left behind.
 
 The sound arrives about one second late, because the model needs to hear a
-moment before it can judge it. The device announces this delay, so players that
-ask for it (Chrome does) shift the picture to match. If yours does not, set its
-audio delay by hand.
-Calls and games are not a good fit: they cannot wait a second.
+moment before it can judge it. Calls and games are not a good fit: they cannot
+wait a second.
+
+* **Linux** (with PipeWire): a new output device called **No Music** appears and
+  becomes the default. It announces the delay, so players that ask for it (Chrome
+  does) shift the picture to match. If yours does not, set its audio delay by hand.
+* **Windows**: every other program is turned down until it cannot be heard, and
+  you hear the cleaned sound instead. Your settings in the volume mixer still
+  count. The volumes are put back when you stop, also if Mute Music is killed. If
+  the computer itself goes off, open Mute Music once afterwards, or programs may
+  stay silent.
+* **macOS**: your Mac asks once whether Mute Music may record system audio; that is
+  how it hears what the others play. If you missed the question, look under *System
+  Settings, Privacy & Security, Screen & System Audio Recording*. In a terminal, the
+  permission is that of the terminal. After an update of Mute Music your Mac may
+  ask again. Until you allow it, everything plays as usual.
+
+**Videos on Windows and macOS:** these systems give a program no way to tell players
+about the delay, so the picture runs ahead of the sound. For a video in the browser,
+[listen to its tab](#a-browser-tab) instead: there picture and sound stay together.
+Some players, such as VLC, can delay their picture by hand.
 
 | Option | Meaning |
 |---|---|
@@ -285,9 +302,11 @@ the model rests.
 * **By GitHub's computers, on every change:** Linux, Windows and macOS, on PC and
   ARM processors. They build the program, compare the networks with the originals,
   clean files, use the web server, start and stop the app, and check that the
-  packed programs produce the same sound on all systems.
-* **Not tried by a person yet:** the program and its icon on a real Windows
-  computer or Mac. If you have one, please
+  packed programs produce the same sound on all systems. On Windows Server 2022 and
+  2025 and on macOS 15 and 26 they also play sound through a virtual sound card and
+  listen to what live mode makes of it, stop it, and kill it.
+* **Not tried by a person yet:** the program, its icon and live mode on a real
+  Windows computer or Mac with real speakers, and live mode on Windows 10. If you have one, please
   [tell us how it went](https://github.com/specOper99/mute-music/issues).
 
 ARM computers with few processor cores may be too slow to listen live, even with
@@ -328,7 +347,7 @@ bits per number, which changes the scores for speech by less than 0.1 dB. Tests 
 | `src/stream.rs` | windows, crossfades, stereo |
 | `src/singing.rs` | finding singing by its pitch, for `--remove-singing` |
 | `src/app.rs`, `tray/` | the app in the background and its icon on each system |
-| `src/live.rs`, `pace.rs` | the PipeWire device and delay control |
+| `src/live/`, `pace.rs` | taking over the sound of each system, and delay control |
 | `src/media.rs`, `serve.rs`, `page.html` | files and the web page |
 | `site/` | the public web page |
 | `tools/` | model conversion, scoring and building the shaders (Python, for developers) |
