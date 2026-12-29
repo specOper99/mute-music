@@ -1,7 +1,8 @@
 //! A tiny persistent thread pool with one operation: run `f(0..n)` in parallel.
 
-use std::sync::atomic::{AtomicUsize, Ordering::*};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 type Job = *const (dyn Fn(usize) + Sync);
 
@@ -19,6 +20,22 @@ struct Shared {
     start: Condvar,
     done: Condvar,
     next: AtomicUsize,
+    /// The same as `epoch` and `busy` of the state, to look at without locking.
+    epoch: AtomicU64,
+    busy: AtomicUsize,
+}
+
+/// How long a thread stays awake for what comes next. Cleaning a moment of sound
+/// takes some hundred jobs right after each other, and waking up takes about as
+/// long as a small job.
+const AWAKE: Duration = Duration::from_micros(200);
+
+/// Waits a moment for `ready`, without sleeping.
+fn soon(ready: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !ready() && start.elapsed() < AWAKE {
+        (0..32).for_each(|_| std::hint::spin_loop());
+    }
 }
 
 pub struct Pool {
@@ -36,6 +53,8 @@ impl Pool {
             start: Condvar::new(),
             done: Condvar::new(),
             next: AtomicUsize::new(0),
+            epoch: AtomicU64::new(0),
+            busy: AtomicUsize::new(0),
         });
         let workers = (1..threads.max(1))
             .map(|_| {
@@ -65,6 +84,8 @@ impl Pool {
             st.epoch += 1;
             st.job = Some((job, n));
             st.busy = self.workers.len();
+            s.busy.store(st.busy, Relaxed);
+            s.epoch.store(st.epoch, Release);
         }
         s.start.notify_all();
         loop {
@@ -74,6 +95,7 @@ impl Pool {
             }
             f(i);
         }
+        soon(|| s.busy.load(Acquire) == 0);
         let mut st = s.state.lock().unwrap();
         while st.busy > 0 {
             st = s.done.wait(st).unwrap();
@@ -85,6 +107,7 @@ impl Pool {
 fn worker(s: &Shared) {
     let mut seen = 0;
     loop {
+        soon(|| s.epoch.load(Acquire) != seen);
         let (job, n) = {
             let mut st = s.state.lock().unwrap();
             loop {
@@ -110,6 +133,7 @@ fn worker(s: &Shared) {
         }
         let mut st = s.state.lock().unwrap();
         st.busy -= 1;
+        s.busy.store(st.busy, Release);
         if st.busy == 0 {
             s.done.notify_one();
         }

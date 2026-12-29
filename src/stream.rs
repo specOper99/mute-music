@@ -19,7 +19,8 @@ const HOP: usize = 512;
 /// Quieter than this (about -80 dBFS) counts as silence and is passed through.
 const SILENCE: f32 = 1e-4;
 /// What the voice network should hear before the sound it is asked about, at
-/// least (0.3 s). For speech, more was measured to gain nothing.
+/// least (0.3 s). Steps that remember get twice as much, which costs them little:
+/// with less, 1 to 2 dB more music was left.
 const BEFORE: usize = 12 * voice::HOP;
 /// Steps that are a multiple of this fit the pictures of sound at the three
 /// largest of the four sizes the voice networks remember (93 ms).
@@ -340,7 +341,7 @@ impl Remover {
         self.rest.clear();
         self.rest.extend(x.iter().zip(voices).map(|(x, v)| [x[0] - v[0], x[1] - v[1]]));
         let sounds = self.nets.sounds.get_or_init(Voice::sounds);
-        let (later, first) = (self.later, (start - from).saturating_sub(N));
+        let (later, first) = (self.later, (start - from).saturating_sub(N / 2));
         let [.., rest, all] = &mut self.known;
         sounds.extract(&self.pool, &mut self.voice_work, Some((rest, later)), &self.rest, first, &mut self.voices_new);
         for (s, v) in self.voices_new.iter_mut().zip(voices) {
@@ -416,7 +417,7 @@ impl Remover {
         let from = self.context(start);
         let x = &self.hist[from..];
         let from = start.max(from) - from;
-        let (later, first) = (self.later, from.saturating_sub(N));
+        let (later, first) = (self.later, from.saturating_sub(N / 2));
         let [full, small, ..] = &mut self.known;
         if self.cfg.size == Size::Small {
             self.nets.voice(Size::Small).extract(&self.pool, &mut self.voice_work, Some((small, later)), x, first, &mut self.voices_new);
