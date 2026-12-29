@@ -71,12 +71,6 @@ jobs:
           codesign --force --sign - target/release/mute-music
           lipo -info target/release/mute-music
 
-      - name: Clean the same sound as everywhere else
-        run: |
-          mkdir same
-          python=$(command -v python3 || command -v python)
-          "$python" tools/same_sound.py run target/release/mute-music "same/${{ matrix.name }}"
-
       - name: Pack
         run: |
           mkdir -p out/mute-music
@@ -87,12 +81,31 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then
             cp target/release/mute-music.exe out/mute-music/
           else
+            if [ "$RUNNER_OS" = macOS ]; then
+              # The program is inside the app; for the terminal there is a link to it.
+              sh tools/mac_app.sh target/release/mute-music "out/mute-music/Mute Music.app"
+              ln -s "Mute Music.app/Contents/MacOS/mute-music" out/mute-music/mute-music
+            else
+              cp target/release/mute-music out/mute-music/
+            fi
             # Keeps the program runnable, which the packing below would not.
-            cp target/release/mute-music out/mute-music/
-            if [ "$RUNNER_OS" = macOS ]; then sh tools/mac_app.sh target/release/mute-music "out/mute-music/Mute Music.app"; fi
             tar -C out -czf mute-music.tar.gz mute-music
             rm -r out/mute-music && mv mute-music.tar.gz out/
           fi
+
+      - name: Unpack it and clean the same sound as everywhere else
+        run: |
+          mkdir same unpacked
+          if [ "$RUNNER_OS" = Windows ]; then cp -r out/mute-music unpacked/; else tar -C unpacked -xzf out/mute-music.tar.gz; fi
+          ls -l out unpacked/mute-music
+          if [ "$RUNNER_OS" = macOS ]; then
+            app="unpacked/mute-music/Mute Music.app"
+            codesign --verify --strict --verbose "$app"
+            lipo "$app/Contents/MacOS/mute-music" -verify_arch arm64 x86_64
+            test "$(wc -c < out/mute-music.tar.gz)" -lt 80000000
+          fi
+          python=$(command -v python3 || command -v python)
+          "$python" tools/same_sound.py run unpacked/mute-music/mute-music "same/${{ matrix.name }}"
 
       - uses: actions/upload-artifact@v7
         with:

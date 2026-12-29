@@ -1,6 +1,6 @@
 [package]
 name = "mute-music"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.89"
 description = "Removes music from anything you play, keeping speech and sound effects"

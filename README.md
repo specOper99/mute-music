@@ -50,7 +50,9 @@ unpack it. To clean files, install [ffmpeg](https://ffmpeg.org/download.html) to
 * **Windows**: open `mute-music.exe`. The program is not signed, so Windows may
   ask first: *More info*, then *Run anyway*.
 * **macOS**: open *Mute Music*. The app is not signed by Apple, so the first try
-  is refused; allow it in *System Settings, Privacy & Security*.
+  is refused; allow it in *System Settings, Privacy & Security*. The
+  `mute-music` next to it is a link into the app, for use in a terminal: keep the
+  two together, or run `"Mute Music.app/Contents/MacOS/mute-music"` directly.
 
 To build it yourself you need [Rust](https://rustup.rs) 1.89 or newer:
 
@@ -282,8 +284,8 @@ the model rests.
   graphics chip only.
 * **By GitHub's computers, on every change:** Linux, Windows and macOS, on PC and
   ARM processors. They build the program, compare the networks with the originals,
-  clean files, use the web server, start and stop the app, and check that all
-  systems produce the same sound.
+  clean files, use the web server, start and stop the app, and check that the
+  packed programs produce the same sound on all systems.
 * **Not tried by a person yet:** the program and its icon on a real Windows
   computer or Mac. If you have one, please
   [tell us how it went](https://github.com/specOper99/mute-music/issues).
