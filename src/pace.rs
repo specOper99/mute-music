@@ -341,6 +341,11 @@ mod tests {
         assert_eq!(quick.step, all[1]);
         let (p, cost) = get(None, 0.15);
         assert!(p.step > quick.step && p.delay < RATE && share(&p, cost) <= 0.5, "{p:?} {cost}");
+        // Whoever asks for the shortest delay does not get a longer one than that.
+        for cost in [0.02, 0.05, 0.08, 0.12, 0.2, 0.4, 9.0] {
+            let (half, own) = (get(Some(0.5), cost).0, get(None, cost).0);
+            assert!(half.delay <= own.delay, "{cost}: {half:?} {own:?}");
+        }
         // A slow computer gets a longer delay instead of dropouts.
         let (p, cost) = get(Some(1.0), 0.4);
         assert!(p.delay > RATE && share(&p, cost) <= 0.7, "{p:?} {cost}");

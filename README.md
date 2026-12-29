@@ -252,10 +252,12 @@ and nobody speaks (0 is best):
 
 | | Music left behind speech | Music left behind other sounds | Sounds lost | Music alone |
 |---|---|---|---|---|
-| default | -23.1 dB | -21.1 dB | 2.7 dB | -43 dB |
+| default | -23.0 dB | -21.1 dB | 2.5 dB | -43 dB |
+| default with `--delay 1` | -23.3 dB | -21.5 dB | 2.6 dB | -44 dB |
 | default with `--delay 2` | -23.9 dB | -22.7 dB | 2.6 dB | -46 dB |
 | default with `--delay 4`, and files | -24.8 dB | -23.1 dB | 2.6 dB | -48 dB |
-| `--small` | -20.5 dB | -19.9 dB | 2.5 dB | -47 dB |
+| `--small` | -20.5 dB | -19.6 dB | 2.3 dB | -47 dB |
+| `--small --delay 0.5` | -19.8 dB | -19.6 dB | 2.3 dB | -48 dB |
 | `--more-sounds` | -18.3 dB | -15.1 dB | 0.7 dB | -31 dB |
 | `--more-sounds --small` | -16.9 dB | -14.5 dB | 0.6 dB | -25 dB |
 | `--voices-only` | -24.1 dB | | all | -51 dB |
