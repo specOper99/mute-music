@@ -117,8 +117,9 @@ impl Squares {
         Squares { c, w: all, bias: w.take(&format!("{layer}.b")).1 }
     }
 
-    /// `y = relu(filter(x))` for `frames x bins x c`; `bins` is a multiple of 4.
-    fn run(&self, pool: &Pool, frames: usize, x: &[f32], y: &mut [f32]) {
+    /// `y = relu(filter(x))` for `frames x bins x c`, only for the frames from
+    /// `from` on; `bins` is a multiple of 4.
+    fn run(&self, pool: &Pool, frames: usize, from: usize, x: &[f32], y: &mut [f32]) {
         let c = self.c;
         let row = x.len() / frames;
         let all = row / c / 4;
@@ -126,8 +127,8 @@ impl Squares {
         let most = (2400 / c / 12).max(1) * 12;
         let parts = all.div_ceil(most);
         let y = Shards::new(y);
-        pool.run(frames.div_ceil(4) * parts, &|task| {
-            let (t, first) = (task / parts * 4, task % parts * most);
+        pool.run((frames - from).div_ceil(4) * parts, &|task| {
+            let (t, first) = (from + task / parts * 4, task % parts * most);
             let tiles = most.min(all - first);
             let gap = square_stride(tiles, c);
             SCRATCH.with_borrow_mut(|[a, b]| {
@@ -197,10 +198,11 @@ impl Conv {
         }
     }
 
-    /// `y = relu(filter(x))` for `frames x bins x channels`.
-    fn run(&self, pool: &Pool, frames: usize, x: &[f32], y: &mut [f32]) {
+    /// `y = relu(filter(x))` for `frames x bins x channels`, only for the frames
+    /// from `from` on.
+    fn run(&self, pool: &Pool, frames: usize, from: usize, x: &[f32], y: &mut [f32]) {
         let f = match self {
-            Conv::Squares(s) => return s.run(pool, frames, x, y),
+            Conv::Squares(s) => return s.run(pool, frames, from, x, y),
             Conv::Plain(f) => f,
         };
         const PART: usize = 48;
@@ -208,8 +210,8 @@ impl Conv {
         let bins = row / c;
         let parts = bins.div_ceil(PART);
         let y = Shards::new(y);
-        pool.run(frames * parts, &|task| {
-            let (t, first) = (task / parts, task % parts * PART);
+        pool.run((frames - from) * parts, &|task| {
+            let (t, first) = (from + task / parts, task % parts * PART);
             let n = PART.min(bins - first);
             SCRATCH.with_borrow_mut(|[s, _]| {
                 // Three frames side by side, so that every 3 x 3 square is one
@@ -230,6 +232,9 @@ impl Conv {
     }
 }
 
+/// How many frames to each side a [`Block`] looks: one for each filter.
+const NEAR: usize = 3;
+
 /// Three 3 x 3 filters and a mix over all frequencies, which is added.
 struct Block {
     conv: [Conv; 3],
@@ -247,15 +252,17 @@ impl Block {
     }
 
     /// Runs in place on `x`, which holds `frames x bins x channels`; `y` is work
-    /// space of at least that size.
-    fn run(&self, pool: &Pool, frames: usize, x: &mut [f32], y: &mut [f32]) {
+    /// space of at least that size. Only the frames from `from` on are right
+    /// afterwards; for them, `x` must be right from [`NEAR`] frames earlier on.
+    fn run(&self, pool: &Pool, frames: usize, from: usize, x: &mut [f32], y: &mut [f32]) {
         let row = x.len() / frames;
         let y = &mut y[..x.len()];
-        self.conv[0].run(pool, frames, x, y);
-        self.conv[1].run(pool, frames, y, x);
-        self.conv[2].run(pool, frames, x, y);
+        self.conv[0].run(pool, frames, from.saturating_sub(2), x, y);
+        self.conv[1].run(pool, frames, from.saturating_sub(1), y, x);
+        self.conv[2].run(pool, frames, from, x, y);
         let x = Shards::new(x);
-        pool.run(frames, &|t| {
+        pool.run(frames - from, &|t| {
+            let t = from + t;
             SCRATCH.with_borrow_mut(|[s, _]| {
                 let y = &y[t * row..][..row];
                 let s = sized(s, self.conv[0].channels() * self.mix[0].n);
@@ -296,6 +303,55 @@ pub struct Work {
     /// Loudness of each frame just below them, before and after.
     edge: Vec<f32>,
     weight: Vec<f32>,
+}
+
+/// What a network found out about the sound it was last asked about. If it is
+/// asked again a moment later, most of that sound is still the same.
+#[derive(Default)]
+pub struct Memory {
+    sound: Vec<Frame>,
+    /// The picture at each size on the way down. Frame `t` is at `t + first`,
+    /// going round.
+    down: [Vec<f32>; LEVELS],
+    first: [usize; LEVELS],
+}
+
+/// Which frames have to be worked out.
+struct Todo {
+    /// First frame of the result that is needed.
+    need: usize,
+    /// At each size on the way down, the first frame that is not known yet.
+    fresh: [usize; LEVELS],
+}
+
+impl Memory {
+    /// Moves on to `x`, which begins `later` samples after the last sound. Returns
+    /// the first frames that have to be worked out again.
+    fn follow(&mut self, x: &[Frame], later: usize, long: usize) -> [usize; LEVELS] {
+        let mut fresh = [0; LEVELS];
+        if later.is_multiple_of(HOP) && later < x.len() && self.sound.len() == x.len() {
+            let same = self.sound[later..].iter().zip(x).take_while(|(a, b)| a == b).count();
+            let (moved, all) = (later / HOP, x.len() / HOP + 1);
+            // A frame hears half its length to both sides, and each filter looks
+            // at the next frame. At the start, where nothing came before, the
+            // earlier results are better than new ones: they knew what did.
+            let mut known = (same.saturating_sub(long / 2) / HOP).saturating_sub(NEAR);
+            for i in 0..LEVELS {
+                if !moved.is_multiple_of(1 << i) || known == 0 {
+                    break;
+                }
+                fresh[i] = known;
+                self.first[i] = (self.first[i] + (moved >> i)) % (all >> i);
+                known = (known / 2).saturating_sub(NEAR);
+            }
+        }
+        for (first, _) in self.first.iter_mut().zip(fresh).filter(|(_, f)| *f == 0) {
+            *first = 0;
+        }
+        self.sound.clear();
+        self.sound.extend_from_slice(x);
+        fresh
+    }
 }
 
 impl Voice {
@@ -346,26 +402,47 @@ impl Voice {
     }
 
     /// Runs the network in place on `spec`: `frames x bins x PARTS`.
-    fn net(&self, pool: &Pool, w: &mut Work, frames: usize) {
+    fn net(&self, pool: &Pool, w: &mut Work, frames: usize, todo: &Todo, mut memory: Option<&mut Memory>) {
         assert!(frames.is_multiple_of(GRAIN));
         let Work { x, y, spec, .. } = w;
-        let each = |f: &Filter, from: &[f32], to: &mut [f32], relu: bool| {
+        let each = |f: &Filter, first: usize, from: &[f32], to: &mut [f32], relu: bool| {
             let (a, b) = (self.bins * f.m, self.bins * f.n);
             let to = Shards::new(to);
             // SAFETY: every task writes its own frame.
-            pool.run(frames, &|t| f.run(&from[t * a..][..a], f.m, self.bins, relu, unsafe { to.piece(t * b, b) }));
+            pool.run(frames - first, &|t| f.run(&from[(first + t) * a..][..a], f.m, self.bins, relu, unsafe { to.piece((first + t) * b, b) }));
         };
+        // On the way up, the first frame that is needed at each size.
+        let mut need = [todo.need; LEVELS + 1];
+        for i in 0..LEVELS {
+            need[i + 1] = need[i].saturating_sub(NEAR) / 2;
+        }
+        let before = |i: usize| todo.fresh.get(i).map_or(0, |f: &usize| f.saturating_sub(NEAR));
         let (mut t, mut bins) = (frames, self.bins);
         sized(y, t * bins * self.first.n);
-        each(&self.first, spec, sized(&mut x[0], t * bins * self.first.n), true);
+        each(&self.first, before(0), spec, sized(&mut x[0], t * bins * self.first.n), true);
         for (i, (block, f)) in self.down.iter().enumerate() {
             let c = f.m / 4;
             let [from, to] = &mut x[i..i + 2] else { unreachable!() };
             let from = &mut from[..t * bins * c];
-            block.run(pool, t, from, y);
+            block.run(pool, t, todo.fresh[i], from, y);
+            if let Some(m) = &mut memory {
+                let (row, first, fresh) = (bins * c, m.first[i], todo.fresh[i]);
+                m.down[i].resize(from.len(), 0.0);
+                let (known, now) = (Shards::new(&mut m.down[i]), Shards::new(&mut *from));
+                // What the next size and the way up will look at.
+                let least = (2 * before(i + 1)).min(need[i].saturating_sub(NEAR)).min(fresh);
+                pool.run(t - least, &|n| {
+                    let n = least + n;
+                    // SAFETY: every task has its own frame.
+                    let (known, now) = unsafe { (known.piece((n + first) % t * row, row), now.piece(n * row, row)) };
+                    if n < fresh { now.copy_from_slice(known) } else { known.copy_from_slice(now) }
+                });
+            }
             (t, bins) = (t / 2, bins / 2);
             let to = Shards::new(sized(to, t * bins * f.n));
-            pool.run(t, &|t| {
+            let first = before(i + 1);
+            pool.run(t - first, &|t| {
+                let t = first + t;
                 SCRATCH.with_borrow_mut(|s| {
                     // Two frames side by side make every 2 x 2 square one piece.
                     let row = 2 * bins * c;
@@ -380,12 +457,15 @@ impl Voice {
                 })
             });
         }
-        self.middle.run(pool, t, &mut x[LEVELS][..t * bins * self.middle.conv[0].channels()], y);
+        self.middle.run(pool, t, need[LEVELS], &mut x[LEVELS][..t * bins * self.middle.conv[0].channels()], y);
         for (i, (f, block)) in self.up.iter().enumerate() {
             let c = f.n / 4;
-            let [to, from] = &mut x[LEVELS - 1 - i..LEVELS + 1 - i] else { unreachable!() };
+            let level = LEVELS - 1 - i;
+            let [to, from] = &mut x[level..level + 2] else { unreachable!() };
             let all = Shards::new(&mut to[..4 * t * bins * c]);
-            pool.run(t, &|t| {
+            let first = need[level + 1];
+            pool.run(t - first, &|t| {
+                let t = first + t;
                 SCRATCH.with_borrow_mut(|s| {
                     let s = sized(&mut s[0], bins * f.n);
                     f.run(&from[t * bins * f.m..][..bins * f.m], f.m, bins, true, s);
@@ -400,15 +480,23 @@ impl Voice {
                 })
             });
             (t, bins) = (2 * t, 2 * bins);
-            block.run(pool, t, &mut to[..t * bins * c], y);
+            block.run(pool, t, need[level], &mut to[..t * bins * c], y);
         }
-        each(&self.last, &x[0][..t * bins * self.last.m], spec, false);
+        each(&self.last, todo.need, &x[0][..t * bins * self.last.m], spec, false);
     }
 
     /// Returns only the voices in `x`, whose length must be `HOP` times one
-    /// less than a multiple of [`GRAIN`].
-    pub fn extract(&self, pool: &Pool, w: &mut Work, x: &[Frame], out: &mut Vec<Frame>) {
+    /// less than a multiple of [`GRAIN`]. Only the samples from `from` on are
+    /// right. With a `memory` and the number of samples since it was last used,
+    /// what is known already is not worked out again.
+    pub fn extract(&self, pool: &Pool, w: &mut Work, memory: Option<(&mut Memory, usize)>, x: &[Frame], from: usize, out: &mut Vec<Frame>) {
         let frames = x.len() / HOP + 1;
+        let mut todo = Todo { need: from.saturating_sub(self.long / 2) / HOP, fresh: [0; LEVELS] };
+        let memory = memory.map(|(m, later)| {
+            todo.fresh = m.follow(x, later, self.long);
+            m
+        });
+        let (need, heard) = (todo.need, todo.need.min(todo.fresh[0].saturating_sub(NEAR)));
         assert!(x.len().is_multiple_of(HOP) && x.len() > self.long);
         let row = self.bins * PARTS;
         w.spec.resize(frames * row, 0.0);
@@ -417,7 +505,8 @@ impl Voice {
         w.edge.resize(frames, 0.0);
         let (spec, above, edge) = (Shards::new(&mut w.spec), Shards::new(&mut w.above), Shards::new(&mut w.edge));
         let at = |f: usize, i: usize| (f * HOP + i) as isize - (self.long / 2) as isize;
-        pool.run(frames, &|f| WAVE.with_borrow_mut(|[z, work]| {
+        pool.run(frames - heard, &|f| WAVE.with_borrow_mut(|[z, work]| {
+            let f = heard + f;
             // Left goes in the real part and right in the imaginary part.
             z.clear();
             z.extend((0..self.long).map(|i| {
@@ -443,13 +532,14 @@ impl Voice {
                 e[0] = near_top(s);
             }
         }));
-        self.net(pool, w, frames);
+        self.net(pool, w, frames, &todo, memory);
 
         // Back to sound; the frames overlap, so they are added in order.
         let mut waves = std::mem::take(&mut w.y);
         waves.resize(frames * self.long * 2, 0.0);
         let to = Shards::new(&mut waves);
-        pool.run(frames, &|f| WAVE.with_borrow_mut(|[z, work]| {
+        pool.run(frames - need, &|f| WAVE.with_borrow_mut(|[z, work]| {
+            let f = need + f;
             z.clear();
             z.resize(self.long, Cpx::default());
             for (k, s) in w.spec[f * row..][..row].chunks_exact(PARTS).enumerate() {
@@ -478,7 +568,7 @@ impl Voice {
         out.resize(x.len(), [0.0; 2]);
         w.weight.clear();
         w.weight.resize(x.len(), 0.0);
-        for (f, wave) in waves.chunks_exact(self.long * 2).enumerate() {
+        for (f, wave) in waves.chunks_exact(self.long * 2).enumerate().skip(need) {
             for (i, v) in wave.chunks_exact(2).enumerate() {
                 if let Some(o) = usize::try_from(at(f, i)).ok().filter(|&p| p < x.len()) {
                     out[o] = [out[o][0] + v[0], out[o][1] + v[1]];
@@ -486,7 +576,7 @@ impl Voice {
                 }
             }
         }
-        out.iter_mut().zip(&w.weight).for_each(|(o, w)| *o = o.map(|v| v * self.gain / w));
+        out.iter_mut().zip(&w.weight).for_each(|(o, w)| *o = o.map(|v| v * self.gain / w.max(1e-6)));
         w.y = waves;
     }
 }
@@ -509,7 +599,7 @@ mod tests {
             let v = (i * 7919 % 10007) as f32 / 10007.0 - 0.5;
             w.spec[(t * bins + f) * PARTS + p] = v * level / (1.0 + f as f32 / 32.0);
         }
-        v.net(&Pool::new(4), &mut w, frames);
+        v.net(&Pool::new(4), &mut w, frames, &Todo { need: 0, fresh: [0; LEVELS] }, None);
         let want = want.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap()));
         let (mut err, mut peak, mut n) = (0f32, 0f32, 0);
         for (i, want) in want.enumerate() {
@@ -534,5 +624,59 @@ mod tests {
     #[test]
     fn sounds_matches_reference() {
         matches(Voice::sounds(), 1.0, include_bytes!("../tests/data/sounds.bin"));
+    }
+
+    fn sound(n: usize) -> Vec<Frame> {
+        (0..n).map(|i| [(i as f32 * 0.05).sin() * 0.3 + (i * 7919 % 10007) as f32 / 1e5, (i as f32 * 0.021).sin() * 0.2]).collect()
+    }
+
+    #[test]
+    fn leaving_out_what_nobody_hears_changes_nothing() {
+        let (pool, n) = (Pool::new(4), 63 * HOP);
+        for v in [Voice::new(Size::Small), Voice::sounds()] {
+            let (x, mut a, mut b) = (sound(n), vec![], vec![]);
+            v.extract(&pool, &mut Work::default(), None, &x, 0, &mut a);
+            v.extract(&pool, &mut Work::default(), None, &x, 40 * HOP + 7, &mut b);
+            let err = a.iter().zip(&b).skip(40 * HOP + 7).flat_map(|(a, b)| [a[0] - b[0], a[1] - b[1]]).fold(0f32, |m, v| m.max(v.abs()));
+            assert!(err < 1e-5, "{err}");
+        }
+    }
+
+    /// Speech-like: bursts of tones that glide.
+    fn talk(n: usize) -> Vec<Frame> {
+        let mut turn = 0.0f32;
+        let mut s = |i: usize| {
+            let t = i as f32 / 44100.0;
+            turn += (150.0 + 40.0 * (t * 9.0).sin()) * std::f32::consts::TAU / 44100.0;
+            let loud = (t * 14.0).sin().max(0.0) * 0.1;
+            (1..12).map(|k| (turn * k as f32).sin() / k as f32).sum::<f32>() * loud
+        };
+        (0..n).map(|i| [s(i) + (i as f32 * 0.03).sin() * 0.05; 2]).collect()
+    }
+
+    #[test]
+    fn remembering_is_as_good_as_starting_again() {
+        let (pool, n, v) = (Pool::new(4), 63 * HOP, Voice::new(Size::Small));
+        let x = talk(n + 300 * HOP);
+        // Steps that fit all sizes, some sizes, one, none; and a jump.
+        for steps in [[16; 5], [20; 5], [6; 5], [9; 5], [16, 16, 70, 16, 16]] {
+            let (mut w, mut m, mut at, mut later) = (Work::default(), Memory::default(), 64 * HOP, usize::MAX);
+            let (mut a, mut b, mut c) = (vec![], vec![], vec![]);
+            let (mut remembered, mut again, mut all) = (0.0, 0.0, 0.0);
+            for s in steps {
+                v.extract(&pool, &mut w, Some((&mut m, later)), &x[at..][..n], 38 * HOP, &mut a);
+                v.extract(&pool, &mut Work::default(), None, &x[at..][..n], 38 * HOP, &mut b);
+                // Hears twice as much of what came before.
+                v.extract(&pool, &mut Work::default(), None, &x[at - 64 * HOP..][..n + 64 * HOP], 102 * HOP, &mut c);
+                for ((a, b), c) in a.iter().zip(&b).zip(&c[64 * HOP..]).skip(38 * HOP) {
+                    remembered += (a[0] - c[0]).powi(2);
+                    again += (b[0] - c[0]).powi(2);
+                    all += c[0].powi(2);
+                }
+                (at, later) = (at + s * HOP, s * HOP);
+            }
+            println!("{steps:?}: remembered {:.1} dB, again {:.1} dB", 10.0 * (remembered / all).log10(), 10.0 * (again / all).log10());
+            assert!(remembered < 1.2 * again + 1e-6 * all, "{steps:?}: {remembered} {again} of {all}");
+        }
     }
 }

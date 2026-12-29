@@ -201,6 +201,11 @@ pub struct Remover {
     hann: Vec<f32>,
     work: Work,
     voice_work: voice::Work,
+    /// What the networks know from the step before: the full voice network, the
+    /// small one, and the one for sounds without the voices and with them.
+    known: [voice::Memory; 4],
+    /// Samples since the networks last worked; more than any window at first.
+    later: usize,
     voices_new: Vec<Frame>,
     voices_two: Vec<Frame>,
     /// The voices in the window; silent where they are not known.
@@ -234,6 +239,8 @@ impl Remover {
             hann,
             work: Work::default(),
             voice_work: voice::Work::default(),
+            known: Default::default(),
+            later: usize::MAX / 2,
             voices_new: vec![],
             voices_two: vec![],
             voices: vec![[0.0; 2]; cfg.window],
@@ -265,6 +272,7 @@ impl Remover {
         for (h, x) in self.hist[w - n..].iter_mut().zip(input) {
             *h = x.map(|v| if v.is_finite() { v.clamp(-8.0, 8.0) } else { 0.0 });
         }
+        self.later = (self.later + n).min(usize::MAX / 2);
         let end = w - self.cfg.lookahead;
         let start = end - self.cfg.fade - n;
         let quiet = self.hist.iter().all(|f| f[0].abs() < SILENCE && f[1].abs() < SILENCE);
@@ -274,6 +282,7 @@ impl Remover {
             self.earlier.clear();
         } else {
             self.clean(start, end);
+            self.later = 0;
         }
         let fade = self.cfg.fade;
         for (i, (b, t)) in self.buf.iter_mut().zip(&self.tail).enumerate() {
@@ -318,7 +327,9 @@ impl Remover {
         self.rest.clear();
         self.rest.extend(x.iter().zip(voices).map(|(x, v)| [x[0] - v[0], x[1] - v[1]]));
         let sounds = self.nets.sounds.get_or_init(Voice::sounds);
-        sounds.extract(&self.pool, &mut self.voice_work, &self.rest, &mut self.voices_new);
+        let (later, first) = (self.later, (start - from).saturating_sub(N));
+        let [.., rest, all] = &mut self.known;
+        sounds.extract(&self.pool, &mut self.voice_work, Some((rest, later)), &self.rest, first, &mut self.voices_new);
         for (s, v) in self.voices_new.iter_mut().zip(voices) {
             *s = [s[0] + v[0], s[1] + v[1]];
         }
@@ -326,7 +337,7 @@ impl Remover {
             // Asked about everything at once, the same network makes other
             // mistakes, so it also catches music that passed as a voice. It may
             // take a voice or another sound for music too, hence the limit.
-            sounds.extract(&self.pool, &mut self.voice_work, x, &mut self.voices_two);
+            sounds.extract(&self.pool, &mut self.voice_work, Some((all, later)), x, first, &mut self.voices_two);
             self.agree(start - from, CHECK);
         }
         self.doubt(start - from, from);
@@ -391,10 +402,14 @@ impl Remover {
         }
         let from = self.context(start);
         let x = &self.hist[from..];
-        self.nets.voice(self.cfg.size).extract(&self.pool, &mut self.voice_work, x, &mut self.voices_new);
         let from = start.max(from) - from;
-        if self.cfg.size == Size::Full {
-            self.nets.voice(Size::Small).extract(&self.pool, &mut self.voice_work, x, &mut self.voices_two);
+        let (later, first) = (self.later, from.saturating_sub(N));
+        let [full, small, ..] = &mut self.known;
+        if self.cfg.size == Size::Small {
+            self.nets.voice(Size::Small).extract(&self.pool, &mut self.voice_work, Some((small, later)), x, first, &mut self.voices_new);
+        } else {
+            self.nets.voice(Size::Full).extract(&self.pool, &mut self.voice_work, Some((full, later)), x, first, &mut self.voices_new);
+            self.nets.voice(Size::Small).extract(&self.pool, &mut self.voice_work, Some((small, later)), x, first, &mut self.voices_two);
             self.agree(from, 0.0);
         }
         let new = &self.voices_new[from..];
