@@ -11,8 +11,8 @@ const IO_MARGIN: f32 = 0.06;
 /// How much longer than measured a step may take before the sound breaks, not
 /// counting `IO_MARGIN`. What counts is the slowest of a few measured steps.
 const RESERVE: f32 = 2.0;
-/// The same when the delay is to be short. Who hears gaps can choose a
-/// longer one, or gets it by itself where the picture is not shifted.
+/// The same for who asks for less than [`USUAL`]. Who hears gaps can choose a
+/// longer delay, or gets it by itself where the picture is not shifted.
 const QUICK_RESERVE: f32 = 1.5;
 
 /// How much longer than measured the graphics chip may take before the usual
@@ -77,7 +77,7 @@ impl Cost {
 /// keeps the delay, the one with the shortest delay counts. Without a wanted
 /// delay, that is the shortest one that is [`EASY`].
 fn choose(cfg: &Config, want: Option<f32>, cost: Cost) -> (Plan, f32) {
-    let reserve = if want.is_some_and(|w| w >= USUAL) { RESERVE } else { QUICK_RESERVE };
+    let reserve = if want.is_some_and(|w| w < USUAL) { QUICK_RESERVE } else { RESERVE };
     let steps = |rich, most: f32| {
         let all = cfg.good_steps(rich).into_iter().map(|n| (plan_step(cfg, n, cost.of(n), reserve), cost.of(n)));
         all.filter(move |(p, c)| share(p, *c) <= most)
@@ -210,7 +210,16 @@ fn fit(engine: &Engine, cfg: &Config, want: Option<f32>, most: f32, known: Optio
             let kind = (cfg.size, cfg.strong);
             let first = known.0.iter().find(|(k, _)| *k == kind).map(|(_, c)| *c);
             let first = first.unwrap_or_else(|| {
-                let one = measure(&mut r, short, 1);
+                // The others take at least so many times as long as the small one,
+                // so they need no try of their own on a very slow computer.
+                let times = match cfg.size {
+                    _ if cfg.strong => 0.0,
+                    Size::Full => 3.0,
+                    Size::Middle => 2.0,
+                    Size::Small => 0.0,
+                };
+                let least = if times > 0.0 { times * measure(&mut engine.remover(Config { size: Size::Small, ..*cfg }), short, 1) } else { 0.0 };
+                let one = if least > most_delay { least } else { measure(&mut r, short, 1) };
                 // If this takes so long, a longer step will not save it.
                 let hopeless = one > most_delay;
                 let c = if hopeless { Cost { step: one, sample: 0.0 } } else { Cost::from((short, one), (long, measure(&mut r, long, 1))) };

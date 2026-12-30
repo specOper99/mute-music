@@ -219,7 +219,8 @@ pub struct Remover {
     /// What the networks know from the step before: the full voice network, the
     /// small one, and the one for sounds without the voices and with them.
     known: [voice::Memory; 4],
-    /// Samples since the networks last worked; more than any window at first.
+    /// Samples since the networks last worked, not counting silence; more than
+    /// any window at first.
     later: usize,
     voices_new: Vec<Frame>,
     voices_two: Vec<Frame>,
@@ -292,6 +293,15 @@ impl Remover {
         let start = end - self.cfg.fade - n;
         let quiet = self.hist.iter().all(|f| f[0].abs() < SILENCE && f[1].abs() < SILENCE);
         if quiet || self.cfg.music >= 1.0 {
+            if quiet && self.cfg.music < 1.0 {
+                // The networks listen to silence once. All silence is the same, so
+                // they still know it when the sound comes back, however late, and
+                // that step does not take longer than others.
+                if self.later > w {
+                    self.clean(start, end);
+                }
+                self.later = 0;
+            }
             self.buf.clear();
             self.buf.extend_from_slice(&self.hist[start..end]);
             self.earlier.clear();
@@ -656,6 +666,26 @@ mod tests {
         let x = [Cpx { re: 0.3, im: -0.7 }, Cpx { re: 1.1, im: 0.2 }];
         let y = join(split(x));
         assert!(x.iter().zip(y).all(|(a, b)| (a.re - b.re).abs() < 1e-6 && (a.im - b.im).abs() < 1e-6));
+    }
+
+    #[test]
+    fn silence_is_remembered_and_forgotten_sounds_stay_away() {
+        let step = 8 * HOP;
+        let x: Vec<Frame> = (0..5 * step).map(|i| [(i as f32 * 0.05).sin() * 0.2 + (i * 7919 % 1013) as f32 / 1e4, (i as f32 * 0.021).sin() * 0.1]).collect();
+        let mut out = [vec![], vec![]];
+        for (long, out) in out.iter_mut().enumerate() {
+            let mut r = remover(Config { size: Size::Middle, lookahead: NEAR, ..Config::live() });
+            if long > 0 {
+                x.chunks(step).for_each(|x| r.step(x, out));
+                (0..r.cfg.window / step + 2).for_each(|_| r.step(&vec![[0.0; 2]; step], out));
+                assert_eq!(r.later, 0);
+                out.clear();
+            }
+            x.chunks(step).for_each(|x| r.step(x, out));
+        }
+        let all: f32 = x.iter().map(|x| x[0] * x[0]).sum();
+        let apart: f32 = out[0].iter().zip(&out[1]).map(|(a, b)| (a[0] - b[0]).powi(2)).sum();
+        assert!(apart < 1e-6 * all, "{apart} of {all}");
     }
 
     #[test]

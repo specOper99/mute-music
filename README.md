@@ -31,7 +31,7 @@ for voices only.
 * **Private**: no account, no advertising, no internet connection. Nothing you
   play leaves your computer.
 
-It is one program of about 33 MB (larger on a Mac) with the models inside. It needs no graphics
+It is one program of about 30 MB (larger on a Mac) with the models inside. It needs no graphics
 card.
 
 | | Files | A browser tab, in Chrome or Edge | Everything the computer plays | App with taskbar icon |
@@ -146,7 +146,7 @@ The app and the page let you choose under *Delay*; in a terminal, use `--delay`:
 | Choice | In a terminal | Meaning |
 |---|---|---|
 | *Automatic* | nothing, or `--delay auto` | as quick as this computer can without losing quality or being kept busy: 0.7 s on a fast desktop computer, about 1 s on slower ones |
-| *Half a second* | `--delay 0.5` | the quickest, but more music stays, because most computers then have time for the small models only |
+| *Half a second* | `--delay 0.5` | the quickest, but a little more music stays. Fast desktop computers can still use the full models, most others then use the small ones only |
 | *1 second* | `--delay 1` | a little cleaner, on fast computers |
 | *2 seconds*, *4 seconds* | `--delay 2`, `--delay 4` | cleaner still: the models hear more of what follows. Slower computers also get time for the full models |
 
@@ -161,7 +161,8 @@ program says how late the sound is.
 | `--more-sounds` | keep more of the deep and quiet sounds that can go with the music, but let more music through |
 | `--delay SECONDS` | how late the sound may be, see [above](#how-late-the-sound-is) |
 | `--keep-music 20` | leave 20 % of the music in |
-| `--small` | use one small model for everything: a sixth of the work, a little more music left |
+| `--middle` | use only the small models, three times: half of the work, a little more music left |
+| `--small` | use one small model once: a fifth of the work, more music left |
 | `--remove-singing` | treat singing as music, so songs go mostly quiet |
 | `--no-default` | only for apps you point at "No Music" yourself |
 | `--output NAME` | play through another device (names: `wpctl status -n`) |
@@ -305,8 +306,8 @@ Files take about a quarter of their playing time with 8 threads. Live mode uses
 Live mode measures the computer when it starts and picks the best models that
 fit the delay; if none fit, it makes the delay longer. On the processor above,
 the full models fit the normal delay of one second with 8 or 4 threads, and a
-delay of two seconds with 2 threads. On slower computers it uses the small model
-instead. If the computer gets busy later, it switches to lighter models for a
+delay of two seconds with 2 threads. On slower computers it uses only the small
+models, three times (`--middle`) or once (`--small`). If the computer gets busy later, it switches to lighter models for a
 while. A sudden slowdown can cause one short gap.
 
 `mute-music bench` shows the numbers for your computer. While nothing plays,
@@ -335,7 +336,8 @@ the light quality. `mute-music bench` tells you.
 1. **Voices.** Two small neural networks, "Kim Vocal 2" and "UVR-MDX-NET 2" from
    the Ultimate Vocal Remover community, each pick out the voices. At every
    moment and frequency the quieter of the two answers counts, because they make
-   different mistakes. When time is short, only the second one is used.
+   different mistakes. When time is short, only the second one is used. Both were
+   slimmed for this program; see [the models](model/README.md).
 2. **Other sounds.** What is left without the voices goes to a network trained
    for this program: "UVR-MDX-NET 2", taught to keep every sound but music. With
    `--small` it does both steps by itself. `--voices-only` skips this step.
