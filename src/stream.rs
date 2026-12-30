@@ -28,6 +28,9 @@ const EVEN: usize = 4 * voice::HOP;
 /// How far the last check may turn a sound down: by 4 dB. More was measured to
 /// silence other sounds for little gain.
 const CHECK: f32 = 0.63;
+/// The same with [`Size::Middle`], where one network alone looks for the voices and
+/// takes more music for one.
+const STRICT: f32 = 0.15;
 
 /// Sound that kept less than this share of its level is turned down further, in
 /// proportion. On held-out mixes this left about 2 dB less music and took 0.3 dB
@@ -363,7 +366,7 @@ impl Remover {
             // mistakes, so it also catches music that passed as a voice. It may
             // take a voice or another sound for music too, hence the limit.
             sounds.extract(&self.pool, &mut self.voice_work, Some((all, later)), x, first, &mut self.voices_two);
-            self.agree(start - from, CHECK);
+            self.agree(start - from, if self.cfg.size == Size::Middle { STRICT } else { CHECK });
         }
         self.doubt(start - from, from);
         self.finish(start, end, start - from);

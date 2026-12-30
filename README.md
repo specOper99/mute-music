@@ -253,18 +253,21 @@ and nobody speaks (0 is best):
 
 | | Music left behind speech | Music left behind other sounds | Sounds lost | Music alone |
 |---|---|---|---|---|
-| default | -23.0 dB | -21.1 dB | 2.5 dB | -43 dB |
-| default with `--delay 1` | -23.3 dB | -21.5 dB | 2.6 dB | -44 dB |
-| default with `--delay 2` | -23.9 dB | -22.7 dB | 2.6 dB | -46 dB |
-| default with `--delay 4`, and files | -24.8 dB | -23.1 dB | 2.6 dB | -48 dB |
-| `--small` | -20.5 dB | -19.6 dB | 2.3 dB | -47 dB |
-| `--small --delay 0.5` | -19.8 dB | -19.6 dB | 2.3 dB | -48 dB |
+| default | -23.3 dB | -21.0 dB | 2.5 dB | -43 dB |
+| default with `--delay 0.5`, if fast enough | -23.0 dB | -19.9 dB | 2.9 dB | -43 dB |
+| default with `--delay 1` | -23.6 dB | -21.4 dB | 2.6 dB | -45 dB |
+| default with `--delay 2` | -24.3 dB | -22.4 dB | 2.6 dB | -47 dB |
+| default with `--delay 4`, and files | -25.0 dB | -23.2 dB | 2.8 dB | -49 dB |
+| `--middle` | -22.6 dB | -21.7 dB | 3.4 dB | -40 dB |
+| `--middle --delay 0.5` | -22.2 dB | -20.2 dB | 3.4 dB | -40 dB |
+| `--small` | -20.6 dB | -19.4 dB | 2.4 dB | -47 dB |
+| `--small --delay 0.5` | -19.5 dB | -18.7 dB | 2.3 dB | -48 dB |
 | `--more-sounds` | -18.3 dB | -15.1 dB | 0.7 dB | -31 dB |
 | `--more-sounds --small` | -16.9 dB | -14.5 dB | 0.6 dB | -25 dB |
-| `--voices-only` | -24.1 dB | | all | -51 dB |
-| `--voices-only --small` | -20.8 dB | | most | -33 dB |
+| `--voices-only` | -24.4 dB | | all | -51 dB |
+| `--voices-only --small` | -21.1 dB | | most | -33 dB |
 
-All settings make speech only about half a decibel quieter, or less. With Arabic speech
+All settings make speech only 0.4 to 0.7 dB quieter. With Arabic speech
 (18 mixes), the default left -18.7 dB of music, `--small` -16.2, `--more-sounds`
 -15.4, and the last two together -13.8. Take
 the numbers as a guide, not as a benchmark.
@@ -293,22 +296,22 @@ melodic recitation may be silenced by mistake.
 Share of the available time that live mode needs on one fast desktop processor
 (AMD Ryzen AI Max+ 395); below about 70 % works well:
 
-| Threads | Default: full | small | `--more-sounds`: full | small | `--voices-only`: full | small |
-|---|---|---|---|---|---|---|
-| 1 | 182 % | 30 % | 289 % | 197 % | 122 % | 30 % |
-| 2 | 93 % | 15 % | 147 % | 101 % | 62 % | 15 % |
-| 4 | 49 % | 8 % | 79 % | 55 % | 33 % | 8 % |
-| 8 | 30 % | 5 % | 49 % | 34 % | 20 % | 5 % |
+| Threads | Default: full | middle | small | `--more-sounds`: full | small | `--voices-only`: full | small |
+|---|---|---|---|---|---|---|---|
+| 1 | 174 % | 83 % | 27 % | 312 % | 221 % | 118 % | 28 % |
+| 2 | 92 % | 45 % | 15 % | 164 % | 118 % | 63 % | 15 % |
+| 4 | 58 % | 27 % | 9 % | 95 % | 70 % | 38 % | 9 % |
+| 8 | 37 % | 19 % | 6 % | 60 % | 44 % | 23 % | 6 % |
 
 Files take about a quarter of their playing time with 8 threads. Live mode uses
-350 to 530 MB of memory, about 125 MB with `--small`.
+up to 530 MB of memory, about 260 MB with `--middle` and 150 MB with `--small`.
 
 Live mode measures the computer when it starts and picks the best models that
 fit the delay; if none fit, it makes the delay longer. On the processor above,
-the full models fit the normal delay of one second with 8 or 4 threads, and a
-delay of two seconds with 2 threads. On slower computers it uses only the small
-models, three times (`--middle`) or once (`--small`). If the computer gets busy later, it switches to lighter models for a
-while. A sudden slowdown can cause one short gap.
+the full models fit an automatic delay of 0.7 s with 8 threads and of about 1 s
+with 4. On slower computers live mode uses only the small models, three times
+(`--middle`) or once (`--small`). If the computer gets busy later, it switches to
+lighter models for a while. A sudden slowdown can cause one short gap.
 
 `mute-music bench` shows the numbers for your computer. While nothing plays,
 the model rests.
@@ -346,7 +349,7 @@ the light quality. `mute-music bench` tells you.
    for the music and takes it out.
 3. **Check.** The two parts are added. The network from step 2 also listens to
    the original, and where it hears less than the sum, the sum is turned down, by
-   4 dB at most. `--more-sounds` and `--voices-only` skip this step.
+   4 dB at most (16 dB with `--middle`). `--more-sounds` and `--voices-only` skip this step.
 4. **Doubts.** Where less than 70 % of a sound is left, what remains is mostly
    music that the networks were not sure about, so it is turned down further.
    Sounds without music are not touched. `--more-sounds` skips this step.
