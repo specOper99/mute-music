@@ -20,9 +20,11 @@ pub use macos::run;
 pub use windows::{guard, repair, run};
 
 use crate::pace::{tune, Load, Plan};
+use crate::stats::Meter;
 use crate::{opts::Opts, Engine, Res};
 use mute_music::stream::{Config, Frame, Remover, RATE};
 use std::sync::atomic::{AtomicBool, Ordering::*};
+use std::io::Write;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -67,6 +69,8 @@ struct Work {
     cfg: Config,
     plan: Plan,
     cost: f32,
+    /// Whether to print numbers for the app.
+    report: bool,
 }
 
 impl Work {
@@ -84,7 +88,7 @@ impl Work {
         if cost > 1.8 {
             eprintln!("Warning: this computer is probably too slow for live use ({cost:.1} s per step).");
         }
-        Ok(Work { remover: engine.remover(cfg), cfg, plan, cost })
+        Ok(Work { remover: engine.remover(cfg), cfg, plan, cost, report: o.report })
     }
 
     /// How late the sound is. The app waits for this line.
@@ -103,6 +107,7 @@ impl Work {
         let mut ledger = Ledger::default();
         let mut late = 0u32;
         let mut load = Load::new(self.cfg);
+        let mut meter = self.report.then(|| Meter::new(r.cfg.delay()));
         let mut next_note = Instant::now() + Duration::from_secs(5);
         loop {
             let mut q = feed.input.lock().unwrap();
@@ -122,12 +127,20 @@ impl Work {
             let mut out = Vec::with_capacity(n);
             let took = Instant::now();
             r.step(&input, &mut out);
-            load.after_step(&mut r.cfg, took.elapsed().as_secs_f32() / secs(n));
+            let spent = took.elapsed().as_secs_f32();
+            load.after_step(&mut r.cfg, spent / secs(n));
             let now = feed.input.lock().unwrap().total;
             if ledger.sent == 0 {
                 // Some of the buffer time has already passed; wait out the rest.
                 ledger.sent = (p.buffer as u64).max(now);
                 send(vec![[0.0; 2]; (ledger.sent - now) as usize])?;
+            }
+            if let Some(m) = &mut meter {
+                m.step(&input, &out, spent, ledger.sent, now, picture);
+                if let Some(line) = m.line(&r.cfg, load.is_light(&r.cfg)) {
+                    // If the app is gone, live mode is about to end properly.
+                    let _ = writeln!(std::io::stdout(), "{line}");
+                }
             }
             let skip = ledger.send(out.len() as u64, now);
             if skip > 0 && picture {

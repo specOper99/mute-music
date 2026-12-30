@@ -138,6 +138,7 @@ fn server_guards_and_streams() {
     assert!(page.0 == 200 && page.1.contains("<title>Mute Music"));
     assert_eq!(s.ask("POST /api/stream HTTP/1.1", b"").0, 403, "other websites must not get in");
     assert_eq!(s.ask("GET /../../etc/passwd HTTP/1.1", b"").0, 404);
+    assert_eq!(s.ask("GET /api/jobs HTTP/1.1", b"").0, 404, "visitors must not see each other's files");
 
     let (code, r) = s.json(&format!("POST /api/stream {OK}"), b"");
     assert_eq!(code, 201);
@@ -213,6 +214,42 @@ fn server_cleans_an_upload_and_forgets_it() {
     assert_eq!(left, 0, "uploaded files must be deleted");
 }
 
+/// However many are started at the same moment, one stays, and one started while the
+/// last one ends takes its place.
+#[test]
+fn only_one_app_wins_a_race() {
+    let d = temp("race");
+    let start = || {
+        let mut c = Command::new(EXE);
+        c.args(["app", "--hidden", "--port", "0", "--threads", "2"]).env("XDG_CONFIG_HOME", &d).env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent");
+        c.stdout(Stdio::piped()).spawn().unwrap()
+    };
+    let first_line = |c: &mut Child| {
+        let mut line = String::new();
+        BufReader::new(c.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        line
+    };
+    let mut all: Vec<Child> = (0..6).map(|_| start()).collect();
+    let mut running = vec![];
+    for mut c in all.drain(..) {
+        let line = first_line(&mut c);
+        if let Some(a) = line.trim().split("http://").nth(1) {
+            running.push(Server(c, a.trim_end_matches('/').to_string()));
+        } else {
+            assert!(line.contains("already running"), "{line}");
+            assert!(c.wait().unwrap().success());
+        }
+    }
+    assert_eq!(running.len(), 1);
+
+    let old = &running[0];
+    assert_eq!(old.ask(&format!("POST /api/app/quit {OK}\r\nHost: {}", old.1), b"").0, 200);
+    let mut next = start();
+    let line = first_line(&mut next);
+    let _next = Server(next, String::new());
+    assert!(line.contains("in the background"), "{line}");
+}
+
 /// The app waits in the background, remembers what was chosen, and runs only once.
 #[test]
 fn app_stays_and_runs_only_once() {
@@ -234,6 +271,9 @@ fn app_stays_and_runs_only_once() {
     assert_eq!(app.ask(&format!("POST /api/app/quit HTTP/1.1\r\nHost: {}", app.1), b"").0, 403, "other websites must not get in");
     let (code, r) = ask(&app, "POST /api/app?quality=small&keep=20&delay=2&lang=ar");
     assert_eq!((code, field(&r, "quality"), field(&r, "lang"), field(&r, "state")), (200, "small", "ar", "off"), "{r}");
+    let (_, r) = ask(&app, "GET /api/app?after=0");
+    assert!(r.contains("\"samples\":[]") && r.contains("\"since\":null"), "{r}");
+    assert_eq!(ask(&app, "GET /api/jobs"), (200, "[]".into()));
     let again = command().output().unwrap();
     assert!(String::from_utf8_lossy(&again.stdout).contains("already running"));
 

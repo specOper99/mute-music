@@ -86,6 +86,8 @@ pub struct Opts {
     /// Live mode ends when its input is closed. The app uses this.
     #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub tied: bool,
+    /// Live mode prints its numbers twice a second. The app uses this too.
+    pub report: bool,
     pub out: Option<String>,
     pub overwrite: bool,
     pub port: u16,
@@ -117,6 +119,7 @@ impl Opts {
             output: None,
             set_default: true,
             tied: false,
+            report: false,
             out: None,
             overwrite: false,
             port: 8765,
@@ -151,6 +154,7 @@ impl Opts {
                 }
                 "--output" => o.output = Some(val()?),
                 "--tied" => o.tied = true,
+                "--report" => o.report = true,
                 "--no-default" => o.set_default = false,
                 "-o" | "--out" => o.out = Some(val()?),
                 "--overwrite" => o.overwrite = true,

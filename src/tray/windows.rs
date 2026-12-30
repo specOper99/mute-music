@@ -1,7 +1,7 @@
 //! The icon on Windows, through the system's own functions.
 
-use super::{icon, status, words};
-use crate::app::{App, LIVE};
+use super::{act, follow, icon, look, Item, Kind, QUIT};
+use crate::app::App;
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -75,6 +75,7 @@ extern "system" {
     fn DestroyIcon(icon: Handle) -> i32;
     fn CreatePopupMenu() -> Handle;
     fn AppendMenuW(menu: Handle, flags: u32, id: usize, text: *const u16) -> i32;
+    fn CheckMenuRadioItem(menu: Handle, first: u32, last: u32, chosen: u32, by: u32) -> i32;
     fn DestroyMenu(menu: Handle) -> i32;
     fn GetCursorPos(at: *mut Point) -> i32;
     fn SetForegroundWindow(window: Handle) -> i32;
@@ -95,6 +96,7 @@ const CLICKED: u32 = 0x8001;
 const CHANGED: u32 = 0x8002;
 const LEFT_UP: isize = 0x202;
 const RIGHT_UP: isize = 0x205;
+const MIDDLE_UP: isize = 0x208;
 const ADD: u32 = 0;
 const MODIFY: u32 = 1;
 const DELETE: u32 = 2;
@@ -109,14 +111,14 @@ fn wide(s: &str) -> Vec<u16> {
 
 fn put(window: Handle, what: u32) -> bool {
     let Some(app) = APP.get() else { return false };
-    let on = app.is_on();
+    let look = look(app);
     const SIZE: usize = 32;
-    let picture = icon(SIZE, on || !LIVE);
+    let picture = icon(SIZE, look.mark);
     let color: Vec<u8> = picture.iter().flat_map(|&[r, g, b, a]| [b, g, r, a]).collect();
     // One bit per dot, set where nothing is to be drawn.
     let clear: Vec<u8> = picture.chunks(8).map(|c| c.iter().fold(0, |m, p| m << 1 | (p[3] == 0) as u8)).collect();
     let mut tip = [0; 128];
-    tip.iter_mut().zip(status(app.arabic(), on).encode_utf16().take(127)).for_each(|(t, c)| *t = c);
+    tip.iter_mut().zip(format!("Mute Music\n{}", look.tip()).encode_utf16().take(127)).for_each(|(t, c)| *t = c);
     // SAFETY: the pictures have the size given, and the structure is the one
     // Windows expects; both live until the calls return.
     unsafe {
@@ -144,19 +146,36 @@ fn put(window: Handle, what: u32) -> bool {
     }
 }
 
-fn menu(window: Handle, app: &App) {
-    let [open, remove, quit] = words(app.arabic()).map(wide);
-    let checked = if app.now().0.on { 8 } else { 0 };
-    let mut at = Point { x: 0, y: 0 };
-    // SAFETY: plain calls; the texts live until the menu is gone.
-    let chosen = unsafe {
-        let m = CreatePopupMenu();
-        AppendMenuW(m, 0, 1, open.as_ptr());
-        if LIVE {
-            AppendMenuW(m, checked, 2, remove.as_ptr());
+/// Makes a menu that Windows can show. Those inside it end with it.
+///
+/// # Safety
+/// The result must be given to `DestroyMenu`.
+unsafe fn make(items: &[Item]) -> Handle {
+    let m = CreatePopupMenu();
+    for i in items {
+        // A single "&" would mark a key.
+        let label = wide(&i.label.replace('&', "&&"));
+        let grey = if i.usable { 0 } else { 1 };
+        match &i.kind {
+            Kind::Line => AppendMenuW(m, 0x800, 0, null()),
+            Kind::Sub(inside) => AppendMenuW(m, 0x10 | grey, make(inside) as usize, label.as_ptr()),
+            Kind::Check(true) => AppendMenuW(m, 8 | grey, i.id as usize, label.as_ptr()),
+            _ => AppendMenuW(m, grey, i.id as usize, label.as_ptr()),
+        };
+        if i.kind == Kind::Pick(true) {
+            // Shows a dot instead of a tick.
+            CheckMenuRadioItem(m, i.id, i.id, i.id, 0);
         }
-        AppendMenuW(m, 0x800, 0, null());
-        AppendMenuW(m, 0, 4, quit.as_ptr());
+    }
+    m
+}
+
+fn menu(window: Handle, app: &App) {
+    let items = look(app).menu;
+    let mut at = Point { x: 0, y: 0 };
+    // SAFETY: plain calls; Windows copies the texts.
+    let chosen = unsafe {
+        let m = make(&items);
         GetCursorPos(&mut at);
         // Without this the menu would stay open after a click elsewhere.
         SetForegroundWindow(window);
@@ -164,17 +183,12 @@ fn menu(window: Handle, app: &App) {
         let chosen = TrackPopupMenu(m, 0x100 | 0x80 | right_to_left, at.x, at.y, 0, window, null());
         PostMessageW(window, 0, 0, 0);
         DestroyMenu(m);
-        chosen
+        chosen as u32
     };
-    match chosen {
-        1 => app.show(),
-        2 => app.toggle(),
-        4 => {
-            put(window, DELETE);
-            app.quit()
-        }
-        _ => {}
+    if chosen == QUIT {
+        put(window, DELETE);
     }
+    act(app, chosen);
 }
 
 extern "system" fn procedure(window: Handle, message: u32, w: usize, l: isize) -> isize {
@@ -182,6 +196,7 @@ extern "system" fn procedure(window: Handle, message: u32, w: usize, l: isize) -
         (Some(app), CLICKED) => match l & 0xffff {
             LEFT_UP => app.show(),
             RIGHT_UP => menu(window, app),
+            MIDDLE_UP => app.toggle(),
             _ => {}
         },
         (_, CHANGED) => _ = put(window, MODIFY),
@@ -223,11 +238,10 @@ pub fn run(app: Arc<App>) {
         }
         let to = window as usize;
         std::thread::spawn(move || {
-            let mut version = 0;
-            loop {
-                version = app.wait(version);
+            follow(&app, |_, _| {
                 PostMessageW(to as Handle, CHANGED, 0, 0);
-            }
+                true
+            })
         });
         let mut m = std::mem::zeroed();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {

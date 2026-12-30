@@ -2,8 +2,8 @@
 //! over the session's D-Bus. KDE, GNOME with its AppIndicator extension (part of
 //! Ubuntu) and most other desktops show it.
 
-use super::{icon, status, words};
-use crate::app::{App, LIVE};
+use super::{act, all, follow, icon, look, Item, Kind, Look, Mark};
+use crate::app::App;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -220,6 +220,37 @@ fn receive(s: &mut UnixStream) -> io::Result<Message> {
     Ok(m)
 }
 
+/// Goes up when the menu gets other lines.
+static LAYOUT: AtomicU32 = AtomicU32::new(1);
+
+/// Tells the desktop what looks different now, and no more than that: a menu that
+/// is open would close if it were sent anew.
+fn tell(bus: &Bus, old: &Look, new: &Look) -> io::Result<()> {
+    if old.mark != new.mark {
+        bus.signal("/StatusNotifierItem", ITEM, "NewIcon", "", &[])?;
+    }
+    if (&old.title, &old.detail) != (&new.title, &new.detail) {
+        bus.signal("/StatusNotifierItem", ITEM, "NewToolTip", "", &[])?;
+    }
+    if !same_lines(&old.menu, &new.menu) {
+        let n = LAYOUT.fetch_add(1, Relaxed) + 1;
+        return bus.signal("/MenuBar", MENU, "LayoutUpdated", "ui", &Out::default().u(n).u(0).0);
+    }
+    let (old, new) = (all(&old.menu), all(&new.menu));
+    let other: Vec<_> = old.iter().zip(&new).filter(|(a, b)| (&a.label, a.usable, &a.kind) != (&b.label, b.usable, &b.kind)).map(|(_, b)| *b).collect();
+    if other.is_empty() {
+        return Ok(());
+    }
+    let mut o = Out::default();
+    o.list(8, |o| {
+        for i in other {
+            o.align(8).u(i.id).list(8, |o| entry(Some(i), o));
+        }
+    });
+    o.list(8, |_| ());
+    bus.signal("/MenuBar", MENU, "ItemsPropertiesUpdated", "a(ia{sv})a(ias)", &o.0)
+}
+
 fn talk(app: &Arc<App>, mut from: UnixStream) -> io::Result<()> {
     let bus = Arc::new(Bus { to: Mutex::new(from.try_clone()?), serial: AtomicU32::new(0) });
     let name = format!("{ITEM}-{}-1", std::process::id());
@@ -233,17 +264,7 @@ fn talk(app: &Arc<App>, mut from: UnixStream) -> io::Result<()> {
 
     let (a, b) = (app.clone(), bus.clone());
     std::thread::spawn(move || {
-        let mut version = 0;
-        loop {
-            version = a.wait(version);
-            let sent = b
-                .signal("/StatusNotifierItem", ITEM, "NewIcon", "", &[])
-                .and_then(|_| b.signal("/StatusNotifierItem", ITEM, "NewToolTip", "", &[]))
-                .and_then(|_| b.signal("/MenuBar", MENU, "LayoutUpdated", "ui", &Out::default().u(version as u32).u(0).0));
-            if sent.is_err() {
-                return;
-            }
-        }
+        follow(&a, |old, new| tell(&b, old, new).is_ok());
     });
 
     loop {
@@ -270,26 +291,40 @@ fn talk(app: &Arc<App>, mut from: UnixStream) -> io::Result<()> {
                     None => bus.send(3, &[(4, "s", "org.freedesktop.DBus.Error.UnknownProperty"), (6, "s", &m.sender)], m.serial, "", &[])?,
                 }
             }
-            (ITEM, "Activate" | "SecondaryActivate") => {
+            (ITEM, "Activate") => {
                 bus.answer(&m, "", &[])?;
                 app.show();
+            }
+            // The middle button.
+            (ITEM, "SecondaryActivate" | "XAyatanaSecondaryActivate") => {
+                bus.answer(&m, "", &[])?;
+                app.toggle();
             }
             (ITEM, _) => bus.answer(&m, "", &[])?,
             (MENU, "GetLayout") => {
                 let id = b.u();
-                o.u(1);
-                layout(app, id, &mut o);
+                let menu = look(app).menu;
+                let item = find(&menu, id);
+                o.u(LAYOUT.load(Relaxed));
+                layout(item, id, match item.map(|i| &i.kind) {
+                    Some(Kind::Sub(s)) => s,
+                    Some(_) => &[],
+                    None => &menu,
+                }, &mut o);
                 bus.answer(&m, "u(ia{sv}av)", &o.0)?;
             }
             (MENU, "GetGroupProperties") => {
                 let n = b.u() as usize / 4;
                 let mut ids: Vec<u32> = (0..n.min(64)).map(|_| b.u()).collect();
+                let menu = look(app).menu;
                 if ids.is_empty() {
-                    ids = (0..=4).collect();
+                    ids = [0].into_iter().chain(all(&menu).iter().map(|i| i.id)).collect();
                 }
+                // Lines that are gone meanwhile are left out.
+                ids.retain(|&id| id == 0 || find(&menu, id).is_some());
                 o.list(8, |o| {
                     for id in ids {
-                        o.align(8).u(id).list(8, |o| entry(app, id, o));
+                        o.align(8).u(id).list(8, |o| entry(find(&menu, id), o));
                     }
                 });
                 bus.answer(&m, "a(ia{sv})", &o.0)?;
@@ -318,20 +353,11 @@ fn talk(app: &Arc<App>, mut from: UnixStream) -> io::Result<()> {
     }
 }
 
-fn act(app: &App, id: u32) {
-    match id {
-        1 => app.show(),
-        2 => app.toggle(),
-        4 => app.quit(),
-        _ => {}
-    }
-}
-
-fn pictures(on: bool, o: &mut Out) {
+fn pictures(mark: Mark, o: &mut Out) {
     o.list(8, |o| {
         for size in [22, 24, 32, 48] {
             o.align(8).u(size as u32).u(size as u32);
-            o.list(1, |o| o.0.extend(icon(size, on).iter().flat_map(|&[r, g, b, a]| [a, r, g, b])));
+            o.list(1, |o| o.0.extend(icon(size, mark).iter().flat_map(|&[r, g, b, a]| [a, r, g, b])));
         }
     });
 }
@@ -358,7 +384,6 @@ fn property(app: &App, menu: bool, name: &str) -> Option<Vec<u8>> {
 
 /// One property as a variant.
 fn value(app: &App, menu: bool, name: &str, o: &mut Out) {
-    let on = app.is_on();
     match (menu, name) {
         (true, "Version") => o.sig("u").u(3),
         (true, "TextDirection") => o.sig("s").s(if app.arabic() { "rtl" } else { "ltr" }),
@@ -371,43 +396,55 @@ fn value(app: &App, menu: bool, name: &str, o: &mut Out) {
         (_, "IconName") => o.sig("s").s(""),
         (_, "IconPixmap") => {
             o.sig("a(iiay)");
-            pictures(on, o);
+            pictures(look(app).mark, o);
             o
         }
         (_, "ToolTip") => {
             o.sig("(sa(iiay)ss)").align(8).s("").list(8, |_| ());
-            o.s(status(app.arabic(), on)).s("")
+            let l = look(app);
+            o.s("Mute Music").s(&l.tip())
         }
         (_, "ItemIsMenu") => o.sig("b").u(0),
         _ => o.sig("o").s("/MenuBar"),
     };
 }
 
-/// The properties of one line of the menu.
-fn entry(app: &App, id: u32, o: &mut Out) {
-    let [open, remove, quit] = words(app.arabic());
-    match id {
-        0 => o.text("children-display", "submenu"),
-        1 => o.text("label", open),
-        2 => {
-            o.text("label", remove);
-            o.text("toggle-type", "checkmark");
-            o.number("toggle-state", "i", app.now().0.on as u32);
-            o.number("visible", "b", LIVE as u32);
+/// Finds a line of the menu, also inside others.
+fn find(items: &[Item], id: u32) -> Option<&Item> {
+    all(items).into_iter().find(|i| i.id == id)
+}
+
+/// Whether two menus have the same lines, whatever these say.
+fn same_lines(a: &[Item], b: &[Item]) -> bool {
+    let shape = |m: &[Item]| all(m).iter().map(|i| (i.id, std::mem::discriminant(&i.kind))).collect::<Vec<_>>();
+    shape(a) == shape(b)
+}
+
+/// The properties of one line of the menu; without one, of the menu itself.
+fn entry(item: Option<&Item>, o: &mut Out) {
+    let Some(i) = item else { return o.text("children-display", "submenu") };
+    if i.kind == Kind::Line {
+        return o.text("type", "separator");
+    }
+    // A single underscore would mark a key.
+    o.text("label", &i.label.replace('_', "__"));
+    o.number("enabled", "b", i.usable as u32);
+    match &i.kind {
+        Kind::Check(on) | Kind::Pick(on) => {
+            o.text("toggle-type", if matches!(i.kind, Kind::Check(_)) { "checkmark" } else { "radio" });
+            o.number("toggle-state", "i", *on as u32);
         }
-        3 => o.text("type", "separator"),
-        _ => o.text("label", quit),
+        Kind::Sub(_) => o.text("children-display", "submenu"),
+        _ => {}
     }
 }
 
-fn layout(app: &App, id: u32, o: &mut Out) {
-    o.align(8).u(id).list(8, |o| entry(app, id, o));
+fn layout(item: Option<&Item>, id: u32, inside: &[Item], o: &mut Out) {
+    o.align(8).u(id).list(8, |o| entry(item, o));
     o.list(1, |o| {
-        if id == 0 {
-            for id in 1..=4 {
-                o.sig("(ia{sv}av)").align(8);
-                layout(app, id, o);
-            }
+        for i in inside {
+            o.sig("(ia{sv}av)").align(8);
+            layout(Some(i), i.id, if let Kind::Sub(s) = &i.kind { s } else { &[] }, o);
         }
     });
 }

@@ -303,10 +303,15 @@ impl Load {
         Load { wanted, slow: 0, since: Instant::now(), retry: Duration::from_secs(60) }
     }
 
+    /// Whether these settings are lighter than what was wanted.
+    pub fn is_light(&self, cfg: &Config) -> bool {
+        (cfg.size, cfg.more_sounds, cfg.strong) != (self.wanted.size, self.wanted.more_sounds, self.wanted.strong)
+    }
+
     /// `share` is the time the step took, divided by the time it covers.
     pub fn after_step(&mut self, cfg: &mut Config, share: f32) {
         self.slow = if share > 0.85 { self.slow + 1 } else { 0 };
-        let light = (cfg.size, cfg.more_sounds, cfg.strong) != (self.wanted.size, self.wanted.more_sounds, self.wanted.strong);
+        let light = self.is_light(cfg);
         if self.slow >= 2 {
             self.slow = 0;
             if cfg.strong {

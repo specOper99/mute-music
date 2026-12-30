@@ -4,9 +4,9 @@
 //! must carry the `X-Mute-Music` header, which other websites cannot send, so
 //! a page you visit cannot use your server behind your back.
 
-use crate::app::{self, App};
+use crate::app::App;
 use crate::pace::{tune, Load, Plan};
-use crate::{media, opts::Opts, Engine, Res};
+use crate::{media, opts::Opts, stats, Engine, Res};
 use mute_music::stream::{Config, Frame, Remover, RATE};
 use mute_music::voice::Size;
 use std::collections::HashMap;
@@ -15,7 +15,7 @@ use std::hash::{BuildHasher, Hasher};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -46,6 +46,10 @@ struct Job {
     video: bool,
     cancel: Arc<AtomicBool>,
     touched: Instant,
+    /// Goes up with each new file.
+    number: u64,
+    /// When the work on it began.
+    begun: Option<Instant>,
 }
 
 struct Session {
@@ -72,6 +76,7 @@ struct Server {
     streams: Mutex<HashMap<String, Arc<Session>>>,
     queue: Mutex<mpsc::Sender<String>>,
     connections: AtomicUsize,
+    uploads: AtomicU64,
 }
 
 pub fn run(o: &Opts) -> Res<()> {
@@ -99,6 +104,7 @@ pub fn serve(o: &Opts, listener: TcpListener, app: Option<Arc<App>>) -> Res<()> 
         streams: Mutex::default(),
         queue: Mutex::new(tx),
         connections: AtomicUsize::new(0),
+        uploads: AtomicU64::new(0),
     });
     let w = s.clone();
     std::thread::spawn(move || rx.iter().for_each(|id| w.work(&id)));
@@ -248,10 +254,12 @@ struct Reply {
     status: &'static str,
     kind: &'static str,
     body: Vec<u8>,
+    /// More lines for the head.
+    extra: String,
 }
 
 fn reply(status: &'static str, body: String) -> Reply {
-    Reply { status, kind: "application/json", body: body.into_bytes() }
+    Reply { status, kind: "application/json", body: body.into_bytes(), extra: String::new() }
 }
 
 fn problem(status: &'static str, why: &str) -> Reply {
@@ -281,8 +289,9 @@ impl Server {
             }
             let mut left = r.length;
             let out = match (r.method.as_str(), &parts[..]) {
-                ("GET", [""]) => Reply { status: "200 OK", kind: "text/html; charset=utf-8", body: PAGE.into() },
+                ("GET", [""]) => Reply { status: "200 OK", kind: "text/html; charset=utf-8", body: PAGE.into(), extra: String::new() },
                 (_, ["api", "app", ..]) => self.control(&r, &parts[2..]),
+                ("GET", ["api", "jobs"]) => self.list(),
                 ("POST", ["api", "jobs"]) => self.upload(&mut c, &r, &mut left)?,
                 ("GET", ["api", "jobs", id]) => self.status(id),
                 ("DELETE", ["api", "jobs", id]) => self.delete(id),
@@ -306,8 +315,8 @@ impl Server {
 
     fn send(&self, c: &mut Conn, r: Reply, close: bool) -> io::Result<()> {
         let head = format!(
-            "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n{}\r\n",
-            r.status, r.kind, r.body.len(), if close { "Connection: close\r\n" } else { "" }
+            "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n{}{}\r\n",
+            r.status, r.kind, r.body.len(), r.extra, if close { "Connection: close\r\n" } else { "" }
         );
         let mut m = head.into_bytes();
         m.extend(r.body);
@@ -339,16 +348,20 @@ impl Server {
     /// What the page can ask of the app.
     fn control(&self, r: &Request, what: &[&str]) -> Reply {
         let Some(app) = &self.app else { return problem("404 Not Found", "this is not the app") };
+        if app.is_ending() {
+            return problem("503 Service Unavailable", "the app is about to end");
+        }
         match (r.method.as_str(), what) {
             ("GET", []) => {}
             ("POST", []) => app.set(&r.query),
             ("POST", ["show"]) => app.show(),
             ("POST", ["login"]) => {
-                if let Err(e) = app::start_at_login(r.query == "on=1") {
+                if let Err(e) = app.start_at_login(r.query == "on=1") {
                     return problem("500 Internal Server Error", &e.to_string());
                 }
             }
             ("POST", ["quit"]) => {
+                app.ending();
                 let app = app.clone();
                 std::thread::spawn(move || {
                     // Lets the answer out first.
@@ -358,7 +371,9 @@ impl Server {
             }
             _ => return problem("404 Not Found", "no such page"),
         }
-        reply("200 OK", app.json())
+        // Numbers only for who asks for them.
+        let after = r.query.split('&').find_map(|p| p.strip_prefix("after=")?.parse().ok()).filter(|_| r.method == "GET");
+        reply("200 OK", app.json(after))
     }
 
     fn keep(r: &Request) -> f32 {
@@ -409,6 +424,7 @@ impl Server {
         let job = Job {
             name, dst: PathBuf::new(), src, cfg, state: State::Waiting, progress: 0.0,
             error: String::new(), video: false, cancel: Arc::default(), touched: Instant::now(),
+            number: self.uploads.fetch_add(1, Relaxed), begun: None,
         };
         self.jobs.lock().unwrap().insert(id.clone(), job);
         let _ = self.queue.lock().unwrap().send(id.clone());
@@ -434,11 +450,19 @@ impl Server {
             let dst = src.with_extension(format!("out.{}", ext.extension().unwrap_or_default().to_string_lossy()));
             self.update(id, |j| {
                 (j.state, j.dst, j.name, j.video) = (State::Working, dst.clone(), title, info.video);
+                j.begun = Some(Instant::now());
             });
+            self.tell(Some((name.clone(), 0.0)));
             media::clean(&self.engine, cfg, self.step, &src, &dst, info.video, &cancel, |s| {
-                self.update(id, |j| j.progress = if info.seconds > 0.0 { (s / info.seconds).min(1.0) } else { 0.0 });
+                let part = if info.seconds > 0.0 { (s / info.seconds).min(1.0) } else { 0.0 };
+                self.update(id, |j| j.progress = part);
+                self.tell(Some((name.clone(), part)));
             })
         })();
+        self.tell(None);
+        if let (Ok(()), Some(a)) = (&r, &self.app) {
+            a.watch().file_done();
+        }
         let _ = std::fs::remove_file(&src);
         self.update(id, |j| match &r {
             Ok(()) => (j.state, j.progress) = (State::Done, 1.0),
@@ -448,6 +472,27 @@ impl Server {
                 j.error = e.to_string().replace(&*src.to_string_lossy(), "the file").replace("file:the file: ", "");
             }
         });
+    }
+
+    /// Lets the icon show what is being worked on.
+    fn tell(&self, file: Option<(String, f64)>) {
+        if let Some(a) = &self.app {
+            a.watch().working_on(file);
+        }
+    }
+
+    /// All files, the oldest first, so that a new window shows them again. Only for
+    /// the app: other pages may have several visitors, who must not see each
+    /// other's files.
+    fn list(&self) -> Reply {
+        if self.app.is_none() {
+            return problem("404 Not Found", "this is not the app");
+        }
+        let jobs = self.jobs.lock().unwrap();
+        let mut all: Vec<_> = jobs.iter().collect();
+        all.sort_by_key(|(_, j)| j.number);
+        let all: Vec<String> = all.iter().map(|(id, j)| format!("{{\"id\":{},\"name\":{}}}", json(id), json(&j.name))).collect();
+        reply("200 OK", format!("[{}]", all.join(",")))
     }
 
     fn status(&self, id: &str) -> Reply {
@@ -460,8 +505,11 @@ impl Server {
             State::Done => "done",
             State::Failed => "failed",
         };
+        // Too early to tell at first.
+        let left = j.begun.filter(|b| j.state == State::Working && j.progress > 0.02 && b.elapsed() > Duration::from_secs(4));
+        let left = left.map_or("null".into(), |b| format!("{:.0}", b.elapsed().as_secs_f64() * (1.0 / j.progress - 1.0)));
         reply("200 OK", format!(
-            "{{\"state\":\"{state}\",\"progress\":{:.4},\"name\":{},\"video\":{},\"error\":{}}}",
+            "{{\"state\":\"{state}\",\"left\":{left},\"progress\":{:.4},\"name\":{},\"video\":{},\"error\":{}}}",
             j.progress, json(&j.name), j.video, json(&j.error)
         ))
     }
@@ -544,7 +592,7 @@ impl Server {
             cfg.size = Size::Small;
             cfg.strong = false;
         }
-        let quality = if cfg.strong { "strong" } else { ["small", "middle", "normal"][cfg.size as usize] };
+        let quality = stats::model(&cfg);
         let id = new_id();
         let s = Session { remover: Mutex::new((self.engine.remover(cfg), Load::new(cfg))), touched: Mutex::new(Instant::now()) };
         all.insert(id.clone(), Arc::new(s));
@@ -570,7 +618,7 @@ impl Server {
         let x: Vec<Frame> = b.chunks_exact(4).map(|b| [v(b), v(&b[2..])]).collect();
         let mut y = Vec::with_capacity(x.len());
         *s.touched.lock().unwrap() = Instant::now();
-        {
+        let (share, model) = {
             let mut s = s.remover.lock().unwrap();
             let (r, load) = &mut *s;
             let start = Instant::now();
@@ -578,11 +626,13 @@ impl Server {
             for x in x.chunks(r.cfg.max_step()) {
                 r.step(x, &mut y);
             }
-            load.after_step(&mut r.cfg, start.elapsed().as_secs_f32() * RATE as f32 / x.len().max(1) as f32);
-        }
+            let share = start.elapsed().as_secs_f32() * RATE as f32 / x.len().max(1) as f32;
+            load.after_step(&mut r.cfg, share);
+            (share, stats::model(&r.cfg))
+        };
         *s.touched.lock().unwrap() = Instant::now();
         let body = y.iter().flatten().flat_map(|v| ((v * 32768.0).round() as i16).to_le_bytes()).collect();
-        Ok(Reply { status: "200 OK", kind: "application/octet-stream", body })
+        Ok(Reply { status: "200 OK", kind: "application/octet-stream", body, extra: format!("X-Load: {share:.3}\r\nX-Model: {model}\r\n") })
     }
 
     fn tidy(&self) {

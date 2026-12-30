@@ -6,80 +6,89 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230f766e'/><path d='M8 13v6M13 9v14M18 12v8M23 14v4' stroke='white' stroke-width='2.6' stroke-linecap='round'/></svg>">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#f5f7f6,#101514);--card:light-dark(#fff,#1a211f);--ink:light-dark(#17211e,#e6edea);
---soft:light-dark(#53625d,#9db0a9);--line:light-dark(#d5dedb,#2f3a37);--go:light-dark(#0f766e,#2dd4bf);--on:light-dark(#fff,#06201c);--bad:light-dark(#b42318,#ff9c8f)}
+--soft:light-dark(#53625d,#9db0a9);--line:light-dark(#d5dedb,#2f3a37);--go:light-dark(#0f766e,#2dd4bf);--on:light-dark(#fff,#06201c);--bad:light-dark(#b42318,#ff9c8f);
+--kept:light-dark(#008f80,#17a897);--gone:light-dark(#d0553a,#e2734f)}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
-main{max-width:46rem;margin:0 auto;padding:2.5rem 1rem 4rem}h1{font-size:1.9rem;margin:0}h2{font-size:1.15rem;margin:0 0 .25rem}
-p{margin:.25rem 0 1rem;color:var(--soft)}section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:1.25rem;margin-top:1.25rem}
+main{max-width:46rem;margin:0 auto;padding:1.5rem 1rem 3rem}h1{font-size:1.45rem;margin:0}h2{font-size:1.1rem;margin:0 0 .25rem}
+p{margin:.25rem 0 1rem;color:var(--soft)}section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:1.25rem;margin-top:1rem}
 button,.btn{font:inherit;font-weight:600;border:1px solid var(--line);background:transparent;color:inherit;border-radius:9px;padding:.55rem 1rem;cursor:pointer;text-decoration:none;display:inline-block}
 button.go,.btn.go{background:var(--go);border-color:var(--go);color:var(--on)}button:disabled{opacity:.5;cursor:default}
-:focus-visible{outline:3px solid var(--go);outline-offset:2px}
-#drop{border:2px dashed var(--line);border-radius:12px;padding:1.6rem 1rem;text-align:center;display:block;cursor:pointer}#drop.over{border-color:var(--go)}
-#drop:focus-within{outline:3px solid var(--go);outline-offset:2px}#pick{position:absolute;opacity:0;width:1px;height:1px}
-ul{list-style:none;padding:0;margin:0}li{border-top:1px solid var(--line);padding:1rem 0 .25rem;margin-top:1rem}
-.row{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}.name{flex:1 1 9rem;overflow-wrap:anywhere;font-weight:600}
-progress{width:100%;height:.5rem;accent-color:var(--go);margin:.6rem 0}video,audio,canvas{width:100%;border-radius:10px;margin-top:.75rem}canvas{background:#000}
-.err{color:var(--bad)}label.range{display:grid;grid-template-columns:minmax(6rem,9rem) 1fr auto;gap:.75rem;align-items:center;margin-top:1.1rem}label.range select{grid-column:2/-1}label.check{display:flex;gap:.6rem;align-items:center;margin-top:.6rem}input[type=checkbox]{width:1.15rem;height:1.15rem;flex:none;accent-color:var(--go)}input[type=range]{flex:1;accent-color:var(--go)}select{flex:1;min-width:0;font:inherit;padding:.4rem}output{min-width:3.2em;text-align:right;font-variant-numeric:tabular-nums}
-video.tap{position:fixed;right:0;bottom:0;width:2px;height:2px;margin:0;border-radius:0;pointer-events:none}.what:empty,[hidden]{display:none!important}
+:focus-visible{outline:3px solid var(--go);outline-offset:2px}.err{color:var(--bad)}[hidden],.what:empty{display:none!important}
+header{display:flex;gap:1rem;align-items:center;justify-content:space-between}header button{padding:.3rem .8rem}
+nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:.25rem;margin-top:1rem;padding:.25rem;background:var(--line);border-radius:12px}
+nav button{border:0;padding:.5rem;border-radius:9px;color:var(--soft)}nav button[aria-selected=true]{background:var(--card);color:var(--ink)}
+nav i{font-style:normal;font-size:.8rem;margin-inline-start:.45rem;color:var(--go);font-variant-numeric:tabular-nums}nav i:empty{display:none}
 .hero{text-align:center;padding:2rem 1.25rem}.hero #state{font-size:1.35rem;font-weight:700;color:var(--ink);margin:1rem 0 .1rem}.hero #note{min-height:1.5em;margin:0}
 #power{width:9.5rem;height:9.5rem;border-radius:50%;border:0;padding:0;background:var(--line);color:var(--soft);transition:background .25s,color .25s,box-shadow .25s;display:inline-grid;place-items:center}
 #power svg{width:4.6rem;height:4.6rem}#power[aria-checked=true]{background:var(--go);color:var(--on);box-shadow:0 0 0 .7rem color-mix(in srgb,var(--go) 18%,transparent)}
 #power.wait{animation:wait 1.4s ease-in-out infinite alternate}@keyframes wait{to{opacity:.55}}@media(prefers-reduced-motion:reduce){#power,#power.wait{transition:none;animation:none}}
-header{display:flex;gap:1rem;align-items:start;justify-content:space-between}header button{padding:.3rem .8rem}
-select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:.45rem .6rem;max-width:100%}input[type=range]{accent-color:var(--go)}
-fieldset{border:0;padding:0;margin:0}legend{font-weight:700;padding:0}.foot{margin-top:2rem;text-align:center;font-size:.95rem}
-.seg{margin-top:1.1rem}.seg legend{font-weight:400;margin-bottom:.45rem}.seg>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.4rem,1fr));gap:.5rem}
-#td>div{grid-template-columns:repeat(auto-fit,minmax(7.2rem,1fr))}.seg label{position:relative;display:grid}.seg input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}.seg span{display:grid;align-content:center;border:1px solid var(--line);border-radius:11px;padding:.55rem .8rem;line-height:1.3;transition:background .15s,border-color .15s}
+#drop{border:2px dashed var(--line);border-radius:12px;padding:2rem 1rem;text-align:center;display:block;cursor:pointer}#drop:hover,#drop.over{border-color:var(--go)}
+#drop:focus-within{outline:3px solid var(--go);outline-offset:2px}#pick{position:absolute;opacity:0;width:1px;height:1px}
+ul{list-style:none;padding:0;margin:0}li{border-top:1px solid var(--line);padding:1rem 0 .25rem;margin-top:1rem}
+.row{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}.name{flex:1 1 9rem;overflow-wrap:anywhere;font-weight:600}
+progress{width:100%;height:.5rem;accent-color:var(--go);margin:.6rem 0}video,audio,canvas{width:100%;border-radius:10px;margin-top:.75rem}canvas{background:#000}
+label.range{display:grid;grid-template-columns:minmax(6rem,9rem) 1fr auto;gap:.75rem;align-items:center;margin-top:1.1rem}input[type=range]{accent-color:var(--go);min-width:0}output{min-width:3.2em;text-align:end;font-variant-numeric:tabular-nums}
+label.check{display:flex;gap:.6rem;align-items:center}input[type=checkbox]{width:1.15rem;height:1.15rem;flex:none;accent-color:var(--go)}
+fieldset{border:0;padding:0;margin:0}legend{padding:0}
+.seg{margin-top:1rem}.seg legend{margin-bottom:.45rem}.seg>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.4rem,1fr));gap:.5rem}.seg[data-key=delay]>div,.seg[data-key=late]>div{grid-template-columns:repeat(auto-fit,minmax(7.2rem,1fr))}
+.seg label{position:relative;display:grid}.seg input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}.seg span{display:grid;align-content:center;border:1px solid var(--line);border-radius:11px;padding:.55rem .8rem;line-height:1.3;transition:background .15s,border-color .15s}
 .seg b{font-weight:600}.seg small{color:var(--soft);font-size:.82rem}.seg label:hover span{border-color:var(--go)}.seg input:checked+span{border-color:var(--go);background:color-mix(in srgb,var(--go) 16%,transparent);box-shadow:inset 0 0 0 1px var(--go)}
-.seg input:focus-visible+span{outline:3px solid var(--go);outline-offset:2px}.seg:disabled{opacity:.5}.seg.two{margin:0}.seg.two>div{grid-template-columns:auto auto;gap:0}.seg.two label:first-child span{border-start-end-radius:0;border-end-end-radius:0}.seg.two label:last-child span{border-start-start-radius:0;border-end-start-radius:0}
-.tap-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}#say{margin:.7rem 0 0}#say:empty{display:none}
+.seg input:focus-visible+span{outline:3px solid var(--go);outline-offset:2px}.seg:disabled>div,.seg input:disabled+span{opacity:.5}.seg:disabled input,.seg input:disabled{cursor:default}
+.seg.two{margin:0}.seg.two>div{grid-template-columns:auto auto;gap:0}.seg.two label:first-child span{border-start-end-radius:0;border-end-end-radius:0}.seg.two label:last-child span{border-start-start-radius:0;border-end-start-radius:0}
+.unseen{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.hint{margin:.4rem 0 0;font-size:.88rem}
+summary{cursor:pointer;color:var(--soft);margin-top:1.1rem;width:fit-content}
+video.tap{position:fixed;right:0;bottom:0;width:2px;height:2px;margin:0;border-radius:0;pointer-events:none}#say{margin:.7rem 0 0}#say:empty{display:none}
 #screen{position:relative;margin-bottom:1rem}#screen canvas{display:block;margin:0;aspect-ratio:16/9;object-fit:contain}#wait{position:absolute;inset:0;margin:0;display:grid;place-items:center;color:#cfe0da}
-#levels{display:grid;grid-template-columns:auto 1fr;gap:.45rem .9rem;align-items:center;margin-top:.9rem;font-size:.92rem;color:var(--soft)}#levels i{height:.55rem;border-radius:9px;background:var(--line);overflow:hidden}#levels b{display:block;height:100%;border-radius:9px;background:var(--go);transform:scaleX(0);transform-origin:left}[dir=rtl] #levels b{transform-origin:right}#levels .out b{background:light-dark(#d9694a,#ffa184)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.4rem,1fr));gap:1rem .75rem;margin:.75rem 0 0}.tiles div{display:flex;flex-direction:column}.tiles dt{font-size:.88rem;color:var(--soft)}.tiles dd{margin:0;font-size:1.7rem;font-weight:650;line-height:1.25}.tiles small{color:var(--soft);font-size:.82rem;line-height:1.3}
+figure{margin:1.4rem 0 0;min-width:0}figcaption{font-size:.92rem;font-weight:600;display:flex;flex-wrap:wrap;gap:.1rem 1rem;align-items:baseline}figcaption small{font-size:.82rem;font-weight:400;color:var(--soft)}figcaption small.key::before{content:"";display:inline-block;width:.6rem;height:.6rem;border-radius:3px;margin-inline-end:.4rem;background:var(--kept)}figcaption small.key.out::before{background:var(--gone)}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:0 1.5rem}.plots{position:relative}.plots svg{direction:ltr;display:block;width:100%;height:8.25rem;margin-top:.35rem;overflow:visible;touch-action:pan-y}.plots text{font-size:11px;fill:var(--soft);paint-order:stroke;stroke:var(--card);stroke-width:4px;font-variant-numeric:tabular-nums}
+.tip{position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:.45rem .65rem;font-size:.82rem;box-shadow:0 4px 16px #0003;display:grid;grid-template-columns:auto auto;gap:0 .8rem;z-index:1;white-space:nowrap}.tip b{font-variant-numeric:tabular-nums;text-align:end}.tip em{grid-column:1/-1;font-style:normal;color:var(--soft)}
+.facts{display:flex;flex-wrap:wrap;gap:.1rem 1.4rem;margin:1.2rem 0 0;font-size:.88rem;color:var(--soft)}.facts b{color:var(--ink);font-weight:600}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.85rem;margin-top:.5rem;font-variant-numeric:tabular-nums}th,td{text-align:end;padding:.25rem .5rem;border-top:1px solid var(--line);white-space:nowrap}th{font-weight:600;color:var(--soft)}
+#own{display:flex;flex-wrap:wrap;gap:.75rem 1.25rem;align-items:center;justify-content:space-between}#own p{flex-basis:100%;margin:0;font-size:.88rem}.foot{margin-top:1.75rem;text-align:center;font-size:.95rem}
 </style>
 <main>
 <header><h1>Mute Music</h1><button id="lang" lang="ar">العربية</button></header>
 <p>Removes music. Keeps voices and other sounds. Everything is processed on the computer running this page.</p>
+<p id="other" class="err" role="status" hidden>Another window is still busy with a tab or an upload. Close it when you are done there.</p>
+<nav role="tablist" id="nav" hidden><button role="tab" id="go-computer" aria-controls="computer" hidden><span>This computer</span><i></i></button><button role="tab" id="go-files" aria-controls="files"><span>Files</span><i></i></button><button role="tab" id="go-tab" aria-controls="tab"><span>Browser tab</span><i></i></button></nav>
 
-<section class="hero" id="app" hidden>
+<div role="tabpanel" id="computer" aria-labelledby="go-computer" hidden>
+<section class="hero">
 <button id="power" role="switch" aria-checked="false" aria-label="Remove music from everything this computer plays"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M8 13v6M13 9v14M18 12v8M23 14v4" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
 <p id="state" role="status"></p><p id="note"></p>
 </section>
-
-<section aria-labelledby="h-set">
-<h2 id="h-set">Settings</h2>
-<p id="for">For files. Listening to a tab has its own options below.</p>
-<label class="range">Quality<select id="quality"><option value="small">Light, for slower computers</option><option value="normal" selected>Normal</option><option value="strong">Strong, voices only, needs a good graphics chip</option></select></label>
-<label class="range">What to keep<select id="sounds"><option value="all">Voices and other sounds</option><option value="more">Voices and more of the other sounds (lets more music through)</option><option value="voices">Voices only (lets the least music through)</option><option value="nosinging">Speech and other sounds, no singing</option></select></label>
-<label class="range">Music left in<input id="keep" type="range" min="0" max="100" value="0"><output id="keepOut" dir="ltr">0 %</output></label>
-<div id="more" hidden>
-<label class="range" id="delayRow">Delay<select id="delay"><option value="auto">Automatic: quick and clean</option><option value="0.5">Half a second: quickest, more music</option><option value="1">1 second: a little cleaner</option><option value="2">2 seconds: cleaner</option><option value="4">4 seconds: cleanest</option></select></label>
-<label class="check"><input type="checkbox" id="login"><span>Start with the computer</span></label>
-<p style="margin:1rem 0 0">Closing this window does not stop the app. It stays in the taskbar. <button id="quit">Quit the app</button></p>
+<section id="c-now" hidden></section>
+<section id="c-options"></section>
 </div>
-</section>
 
-<section aria-labelledby="h-files">
-<h2 id="h-files">Clean a file</h2>
-<p>Audio or video. The picture is not changed.</p>
+<div role="tabpanel" id="files" aria-labelledby="go-files" hidden>
+<section>
+<h2>Clean a file</h2>
+<p>Audio or video. The picture is not changed, and your file stays as it is: you get a cleaned copy.</p>
 <label id="drop"><input id="pick" type="file" multiple accept="audio/*,video/*,.mkv,.opus,.flac"><strong>Choose files</strong> or drop them here</label>
 <ul id="jobs" aria-live="polite"></ul>
 </section>
+<section id="f-options"></section>
+</div>
 
-<section aria-labelledby="h-live">
-<h2 id="h-live">Listen to a browser tab</h2>
+<div role="tabpanel" id="tab" aria-labelledby="go-tab" hidden>
+<section>
+<h2>Listen to a browser tab</h2>
 <p>Pick a tab and turn on “share tab audio”. You hear it here without the music, and see its picture in step with the sound.</p>
 <div id="screen" hidden><canvas id="view"></canvas><p id="wait">Getting ready…</p></div>
-<div class="row bar"><button class="go" id="start">Choose a tab</button><button id="stop" hidden>Stop</button>
-<fieldset class="seg two" id="hear" hidden><legend class="tap-only">What you hear</legend><div><label><input type="radio" name="hear" value="clean" checked><span><b>Without music</b></span></label><label><input type="radio" name="hear" value="original"><span><b>Original</b></span></label></div></fieldset>
+<div class="row"><button class="go" id="start">Choose a tab</button><button id="stop" hidden>Stop</button>
+<fieldset class="seg two" id="hear" hidden><legend class="unseen">What you hear</legend><div><label><input type="radio" name="hear" value="clean" checked><span><b>Without music</b></span></label><label><input type="radio" name="hear" value="original"><span><b>Original</b></span></label></div></fieldset>
 <button id="full" hidden>Full screen</button></div>
 <p id="say" role="status"></p>
-<div id="levels" hidden><span>What stays</span><i><b id="kept"></b></i><span>Music taken out</span><i class="out"><b id="gone"></b></i></div>
-<fieldset class="seg" id="tq"><legend>Quality</legend><div><label><input type="radio" name="tq" value="small"><span><b>Light</b><small>for slower computers</small></span></label><label><input type="radio" name="tq" value="normal"><span><b>Normal</b><small>picks what fits</small></span></label><label><input type="radio" name="tq" value="strong"><span><b>Strong</b><small>clearest voices</small></span></label></div></fieldset>
-<fieldset class="seg" id="ts"><legend>What to keep</legend><div><label><input type="radio" name="ts" value="all"><span><b>Voices and sounds</b><small>the usual choice</small></span></label><label><input type="radio" name="ts" value="voices"><span><b>Voices only</b><small>least music</small></span></label><label><input type="radio" name="ts" value="more"><span><b>More sounds</b><small>lets more music through</small></span></label><label><input type="radio" name="ts" value="nosinging"><span><b>No singing</b><small>speech and sounds</small></span></label></div></fieldset>
-<fieldset class="seg" id="td"><legend>Delay</legend><div><label><input type="radio" name="td" value="auto"><span><b>Automatic</b><small>quick and clean</small></span></label><label><input type="radio" name="td" value="0.5"><span><b>Half a second</b><small>quickest, more music</small></span></label><label><input type="radio" name="td" value="1"><span><b>1 second</b><small>a little cleaner</small></span></label><label><input type="radio" name="td" value="2"><span><b>2 seconds</b><small>cleaner</small></span></label><label><input type="radio" name="td" value="4"><span><b>4 seconds</b><small>cleanest</small></span></label></div></fieldset>
-<label class="range">Music left in<input id="tk" type="range" min="0" max="100"><output id="tkOut" dir="ltr"></output></label>
-<label class="range">Volume<input id="tv" type="range" min="0" max="150" step="5"><output id="tvOut" dir="ltr"></output></label>
-<label class="check"><input type="checkbox" id="tp"><span>Show the picture</span></label>
+<div id="player" hidden><label class="range">Volume<input id="tv" type="range" min="0" max="150" step="5"><output id="tvOut" dir="ltr"></output></label>
+<label class="check" style="margin-top:.8rem"><input type="checkbox" id="tp"><span>Show the picture</span></label></div>
 </section>
+<section id="t-now" hidden></section>
+<section id="t-options"></section>
+</div>
+
+<section id="own" hidden><label class="check"><input type="checkbox" id="login"><span>Start with the computer</span></label><button id="quit">Quit the app</button><p>Closing this window does not stop the app. It stays in the taskbar.</p></section>
 <p class="foot"><span lang="ar" dir="rtl">﴿ الَّذِينَ يَسْتَمِعُونَ الْقَوْلَ فَيَتَّبِعُونَ أَحْسَنَهُ ﴾</span><br><span>Those who listen to the word and follow the best of it. Quran 39:18</span></p>
 </main>
 <script>
@@ -89,105 +98,266 @@ const $ = id => document.getElementById(id), H = {"X-Mute-Music": "1"};
 const AR = {
   "Mute Music": "كتم الموسيقى",
   "Removes music. Keeps voices and other sounds. Everything is processed on the computer running this page.": "يزيل الموسيقى ويبقي الأصوات البشرية وسائر الأصوات. تتم المعالجة كلها على الحاسوب الذي يشغّل هذه الصفحة.",
-  "Settings": "الإعدادات", "Quality": "الجودة", "Light, for slower computers": "خفيفة، للأجهزة الأبطأ", "Normal": "عادية",
-  "Strong, voices only, needs a good graphics chip": "قوية، للأصوات البشرية فقط، وتحتاج معالج رسوم جيدًا",
-  "What to keep": "ما الذي يبقى", "Voices and other sounds": "الأصوات البشرية وسائر الأصوات",
-  "Voices and more of the other sounds (lets more music through)": "الأصوات البشرية والمزيد من سائر الأصوات (تتسرب موسيقى أكثر)",
-  "Voices only (lets the least music through)": "الأصوات البشرية فقط (أقل تسرب للموسيقى)", "Speech and other sounds, no singing": "الكلام وسائر الأصوات، بلا غناء",
-  "Music left in": "ما يبقى من الموسيقى", "Delay": "التأخير", "1 second": "ثانية واحدة",
-  "Automatic: quick and clean": "تلقائي: سريع ونقي", "Half a second: quickest, more music": "نصف ثانية: الأسرع، مع موسيقى أكثر",
-  "1 second: a little cleaner": "ثانية واحدة: أنقى قليلًا", "2 seconds: cleaner": "ثانيتان: أنقى", "4 seconds: cleanest": "أربع ثوانٍ: الأنقى",
-  "Automatic": "تلقائي", "quick and clean": "سريع ونقي", "Half a second": "نصف ثانية", "quickest, more music": "الأسرع، مع موسيقى أكثر", "a little cleaner": "أنقى قليلًا",
+  "This computer": "هذا الحاسوب", "Files": "الملفات", "Browser tab": "لسان المتصفح",
+  "Options": "الخيارات", "Quality": "الجودة", "What to keep": "ما الذي يبقى", "Music left in": "ما يبقى من الموسيقى", "Delay": "التأخير",
+  "Light": "خفيفة", "for slower computers": "للأجهزة الأبطأ", "Normal": "عادية", "picks what fits": "تختار ما يناسب جهازك", "Middle": "متوسطة", "Strong": "قوية", "clearest voices": "أوضح الأصوات البشرية", "needs an extra file": "تحتاج ملفًا إضافيًا",
+  "Voices and sounds": "الأصوات كلها", "the usual choice": "الاختيار المعتاد", "Voices only": "البشرية فقط", "least music": "أقل موسيقى", "More sounds": "أصوات أكثر", "lets more music through": "تتسرب موسيقى أكثر", "No singing": "بلا غناء", "speech and sounds": "كلام وسائر الأصوات",
+  "Strong keeps voices only.": "الجودة القوية تبقي الأصوات البشرية وحدها.",
+  "Automatic": "تلقائي", "quick and clean": "سريع ونقي", "Half a second": "نصف ثانية", "quickest, more music": "الأسرع، مع موسيقى أكثر", "1 second": "ثانية واحدة", "a little cleaner": "أنقى قليلًا", "2 seconds": "ثانيتان", "cleaner": "أنقى", "4 seconds": "أربع ثوانٍ", "cleanest": "الأنقى",
+  "More options: delay, music left in": "خيارات أخرى: التأخير، وما يبقى من الموسيقى", "More options: music left in": "خيارات أخرى: ما يبقى من الموسيقى",
   "Start with the computer": "التشغيل مع بدء الحاسوب", "Closing this window does not stop the app. It stays in the taskbar.": "إغلاق هذه النافذة لا يوقف التطبيق، فهو يبقى في شريط المهام.",
-  "Quit the app": "إنهاء التطبيق", "Clean a file": "تنقية ملف", "Audio or video. The picture is not changed.": "صوت أو فيديو، والصورة لا تتغير.",
+  "Quit the app": "إنهاء التطبيق", "Clean a file": "تنقية ملف",
+  "Audio or video. The picture is not changed, and your file stays as it is: you get a cleaned copy.": "صوت أو فيديو. الصورة لا تتغير، وملفك يبقى كما هو: تحصل على نسخة منقّاة.",
   "Choose files": "اختر ملفات", "or drop them here": "أو أفلتها هنا", "Listen to a browser tab": "الاستماع إلى لسان في المتصفح",
   "Pick a tab and turn on “share tab audio”. You hear it here without the music, and see its picture in step with the sound.": "اختر لسانًا وفعّل «مشاركة صوت اللسان»، فتسمعه هنا بلا موسيقى وترى صورته متزامنة مع الصوت.",
-  "Choose a tab": "اختر لسانًا", "For files. Listening to a tab has its own options below.": "للملفات. وللاستماع إلى لسان خياراته الخاصة في الأسفل.",
-  "For everything this computer plays, and for files. Listening to a tab has its own options below.": "لكل ما يشغّله هذا الحاسوب وللملفات. وللاستماع إلى لسان خياراته الخاصة في الأسفل.",
-  "What you hear": "ما تسمعه", "Without music": "بلا موسيقى", "Original": "الأصل", "What stays": "ما يبقى", "Music taken out": "الموسيقى المزالة",
-  "Light": "خفيفة", "for slower computers": "للأجهزة الأبطأ", "picks what fits": "تختار ما يناسب جهازك", "Strong": "قوية", "clearest voices": "أوضح الأصوات البشرية",
-  "Voices and sounds": "الأصوات كلها", "the usual choice": "الاختيار المعتاد", "Voices only": "البشرية فقط", "least music": "أقل موسيقى", "More sounds": "أصوات أكثر", "lets more music through": "تتسرب موسيقى أكثر", "No singing": "بلا غناء", "speech and sounds": "كلام وسائر الأصوات",
-  "2 seconds": "ثانيتان", "cleaner": "أنقى", "4 seconds": "أربع ثوانٍ", "cleanest": "الأنقى", "Volume": "مستوى الصوت", "Show the picture": "إظهار الصورة",
+  "Choose a tab": "اختر لسانًا", "What you hear": "ما تسمعه", "Without music": "بلا موسيقى", "Original": "الأصل", "Volume": "مستوى الصوت", "Show the picture": "إظهار الصورة",
   "Changing over; you keep hearing the earlier choice until then.": "جارٍ التبديل، وتسمع الاختيار السابق إلى حينه.",
   "To keep up, this computer uses the light quality.": "يستخدم هذا الحاسوب الجودة الخفيفة ليواكب الصوت.", "To keep up, this computer uses a middle quality.": "يستخدم هذا الحاسوب جودة متوسطة ليواكب الصوت.", "To keep up, this computer uses the normal quality.": "يستخدم هذا الحاسوب الجودة العادية ليواكب الصوت.", "Stop": "إيقاف", "Full screen": "ملء الشاشة", "Those who listen to the word and follow the best of it. Quran 39:18": "سورة الزمر، الآية ١٨",
   "Music is off. Voices are on.": "الموسيقى مكتومة، والأصوات مسموعة.", "Getting ready…": "جارٍ التحضير…", "Everything plays as usual": "كل شيء يعمل كالمعتاد",
   "Press to remove music from everything this computer plays": "اضغط لإزالة الموسيقى من كل ما يشغّله هذا الحاسوب", "That did not work": "لم ينجح ذلك", "The app has ended. You can close this window.": "انتهى التطبيق، ويمكنك إغلاق هذه النافذة.",
-  "Sound arrives {0} s late; players shift the picture to match if they can.": "يتأخر الصوت {0} ثانية، ويؤخر المشغّل الصورة لتطابقه إن استطاع.",
-  "Sound arrives {0} s late, and pictures do not wait for it. For a video in the browser, listen to its tab below: there both stay together.": "يتأخر الصوت {0} ثانية، والصورة لا تنتظره. ولمشاهدة فيديو في المتصفح استمع إلى لسانه في الأسفل، فهناك يبقيان متزامنين.",
+  "Players shift the picture to match the sound, if they can.": "يؤخر المشغّل الصورة لتطابق الصوت إن استطاع.",
+  "Pictures do not wait for the sound. For a video in the browser, use “Browser tab” above: there both stay together.": "الصورة لا تنتظر الصوت. ولمشاهدة فيديو في المتصفح استخدم «لسان المتصفح» في الأعلى، فهناك يبقيان متزامنين.",
   "Ready": "جاهز", "The music goes as soon as something plays.": "تُزال الموسيقى حالما يعمل أي صوت.", "Your Mac asks for permission": "جهازك يطلب إذنك",
   "Allow Mute Music to record system audio. If you see no question, turn it on in System Settings, Privacy & Security, Screen & System Audio Recording, then press the switch twice. Until then everything plays as usual.": "اسمح للبرنامج بتسجيل صوت النظام. وإن لم يظهر لك السؤال ففعّله من إعدادات النظام، الخصوصية والأمان، تسجيل الشاشة وصوت النظام، ثم اضغط المفتاح مرتين. وإلى ذلك الحين يعمل كل شيء كالمعتاد.",
   "The strong model is not installed; the README explains how to get it.": "النموذج القوي غير مثبت، ويشرح ملف README طريقة الحصول عليه.",
-  "Uploading": "جارٍ الرفع", "Waiting": "في الانتظار", "Removing music {0} %": "إزالة الموسيقى {0} %", "Save": "حفظ", "Remove": "حذف",
+  "Right now": "الآن", "Nothing is playing.": "لا صوت الآن.", "until you hear it": "حتى تسمع الصوت", "Load": "الحمل", "under 70 % is good": "أقل من 70 % جيد", "too much for this computer": "أكثر من طاقة هذا الحاسوب",
+  "Music taken out": "الموسيقى المزالة", "of the sound": "من الصوت", "Interruptions": "الانقطاعات", "since it was turned on": "منذ التشغيل",
+  "Sound": "الصوت", "What stays": "ما يبقى", "line: ready, dashes: you hear it": "الخط: يجهز، المتقطع: تسمعه", "share of the time spent working": "نسبة الوقت الذي يعمل فيه", "heard after {0}": "يُسمع بعد {0}", "limit": "الحد",
+  "{0} s ago": "قبل {0} ث", "2 min ago": "قبل دقيقتين", "1 min ago": "قبل دقيقة", "now": "الآن", "Ready after": "يجهز بعد", "Heard after": "يُسمع بعد", "Numbers as a table": "الأرقام في جدول", "Time": "الوقت",
+  "Model in use": "النموذج المستخدم", "On for": "يعمل منذ", "Sound cleaned": "صوت نُقّي", "Files cleaned": "ملفات نُقّيت", "{0} s": "{0} ث", "{0} min": "{0} د", "{0} h": "{0} س",
+  "The computer is busy, so a lighter model is in use for a while.": "الحاسوب مشغول، لذا يُستخدم نموذج أخف لبعض الوقت.",
+  "Charts of the last two minutes. Left and right arrow keys read the values.": "رسوم لآخر دقيقتين. مفتاحا السهمين الأيمن والأيسر يقرآن القيم.",
+  "Uploading": "جارٍ الرفع", "Waiting": "في الانتظار", "Removing music {0} %": "إزالة الموسيقى {0} %", "about {0} left": "بقي نحو {0}", "Save": "حفظ", "Remove": "حذف",
   "The upload was interrupted.": "انقطع الرفع.", "The upload failed.": "فشل الرفع.", "The server did not answer properly.": "لم يستجب الخادم كما ينبغي.",
   "This browser cannot share tab audio. Use Chrome or Edge on a computer.": "لا يستطيع هذا المتصفح مشاركة صوت اللسان. استخدم Chrome أو Edge على حاسوب.",
   "Needs https, or open this page on the computer that runs it.": "يلزم اتصال https، أو افتح الصفحة على الحاسوب الذي يشغّلها.",
   "No sound was shared. Try again and turn on “share tab audio”.": "لم تتم مشاركة أي صوت. أعد المحاولة وفعّل «مشاركة صوت اللسان».",
   "Listening, {0} s behind the tab.": "تستمع الآن، متأخرًا {0} ثانية عن اللسان.", "The sound is breaking up; this computer or the network is too slow.": "الصوت يتقطع؛ هذا الحاسوب أو الشبكة أبطأ من اللازم.", "No tab was chosen.": "لم يُختر أي لسان.",
-  "Remove music from everything this computer plays": "إزالة الموسيقى من كل ما يشغّله هذا الحاسوب"
+  "Remove music from everything this computer plays": "إزالة الموسيقى من كل ما يشغّله هذا الحاسوب",
+  "Mute Music is open in another window.": "كتم الموسيقى مفتوح في نافذة أخرى.", "Use it here": "استخدمه هنا",
+  "Another window is still busy with a tab or an upload. Close it when you are done there.": "ما زالت نافذة أخرى مشغولة بلسان أو برفع ملف. أغلقها حين تنتهي منها."
 };
 let lang = localStorage.lang || (navigator.language.startsWith("ar") ? "ar" : "en");
 const t = (s, v) => ((lang == "ar" && AR[s]) || s).replace("{0}", v);
-function speak(to) {
-  lang = localStorage.lang = to;
-  document.documentElement.lang = to; document.documentElement.dir = to == "ar" ? "rtl" : "ltr";
-  $("lang").textContent = to == "ar" ? "English" : "العربية"; $("lang").lang = to == "ar" ? "en" : "ar";
-  const w = document.createTreeWalker(document.querySelector("main"), NodeFilter.SHOW_TEXT);
+// Puts the words inside `root` into the chosen language; they are written in English.
+function translate(root) {
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let n; n = w.nextNode();) {
     n.en ??= n.data.trim();
     if (AR[n.en]) n.data = n.data.replace(n.data.trim(), t(n.en));
   }
+}
+function speak(to) {
+  lang = localStorage.lang = to;
+  document.documentElement.lang = to; document.documentElement.dir = to == "ar" ? "rtl" : "ltr";
+  $("lang").textContent = to == "ar" ? "English" : "العربية"; $("lang").lang = to == "ar" ? "en" : "ar";
+  translate(document.querySelector("main"));
   $("power").setAttribute("aria-label", t("Remove music from everything this computer plays"));
 }
+const put = (e, s) => { if (e.textContent != s) e.textContent = s; };
+const span = s => s < 90 ? t("{0} s", Math.round(s)) : s < 5400 ? t("{0} min", Math.round(s / 60)) : t("{0} h", (s / 3600).toFixed(1));
+
+// ---- the three places
+const PLACES = ["computer", "files", "tab"];
+function place(to, focus) {
+  localStorage.place = to;
+  for (const p of PLACES) { $(p).hidden = p != to; const b = $("go-" + p); b.setAttribute("aria-selected", p == to); b.tabIndex = p == to ? 0 : -1; if (focus && p == to) b.focus(); }
+  for (const m of [now.computer, now.tab]) m.draw();
+}
+const badge = (p, s) => { const i = $("go-" + p)?.querySelector("i"); if (i) put(i, s); };
+for (const p of PLACES) $("go-" + p).onclick = () => place(p);
+$("nav").onkeydown = e => {
+  const step = {ArrowRight: 1, ArrowLeft: -1}[e.key] * (lang == "ar" ? -1 : 1); if (!step) return;
+  const all = PLACES.filter(p => !$("go-" + p).hidden), i = all.findIndex(p => !$(p).hidden);
+  place(all[(i + step + all.length) % all.length], true);
+};
+
+// ---- options, the same everywhere
+const CHOICES = {
+  quality: ["Quality", [["small", "Light", "for slower computers"], ["normal", "Normal", "picks what fits"], ["strong", "Strong", "clearest voices"]]],
+  sounds: ["What to keep", [["all", "Voices and sounds", "the usual choice"], ["voices", "Voices only", "least music"], ["more", "More sounds", "lets more music through"], ["nosinging", "No singing", "speech and sounds"]]],
+  delay: ["Delay", [["auto", "Automatic", "quick and clean"], ["0.5", "Half a second", "quickest, more music"], ["1", "1 second", "a little cleaner"], ["2", "2 seconds", "cleaner"], ["4", "4 seconds", "cleanest"]]]
+};
+// `all` holds what is chosen; `delay` is its name for the delay, if it has one.
+// Calls `changed` with the name, and whether the choice is final.
+function options(root, all, delay, changed) {
+  const seg = (key, [title, list]) => `<fieldset class="seg" data-key="${key}"><legend>${title}</legend><div>${list.map(([v, b, s]) => `<label><input type="radio" name="${root.id}-${key}" value="${v}"><span><b>${b}</b><small>${s}</small></span></label>`).join("")}</div>${key == "sounds" ? '<p class="hint" hidden>Strong keeps voices only.</p>' : ""}</fieldset>`;
+  root.innerHTML = `<h2>Options</h2>${seg("quality", CHOICES.quality)}${seg("sounds", CHOICES.sounds)}<details><summary>${delay ? "More options: delay, music left in" : "More options: music left in"}</summary>${delay ? seg(delay, CHOICES.delay) : ""}<label class="range">Music left in<input type="range" min="0" max="100" value="0"><output dir="ltr"></output></label></details>`;
+  const range = root.querySelector("[type=range]"), sounds = root.querySelector("[data-key=sounds]");
+  const show = () => {
+    for (const e of root.querySelectorAll("[type=radio]")) e.checked = all[e.closest("fieldset").dataset.key] == e.value;
+    if (document.activeElement != range || range.value == all.keep) range.value = all.keep;
+    range.nextSibling.textContent = all.keep + " %";
+    sounds.disabled = all.quality == "strong"; sounds.querySelector(".hint").hidden = !sounds.disabled;
+  };
+  root.onchange = e => { if (e.target != range) { const key = e.target.closest("fieldset").dataset.key; all[key] = e.target.value; show(); changed(key, true); } else changed("keep", true); };
+  range.oninput = () => { all.keep = +range.value; range.nextSibling.textContent = all.keep + " %"; changed("keep", false); };
+  for (const key of Object.keys(CHOICES)) { const k = key == "delay" ? delay : key; if (k && !CHOICES[key][1].some(([v]) => v == all[k])) all[k] = CHOICES[key][1][key == "quality" ? 1 : 0][0]; }
+  show();
+  return {show, noStrong() {
+    const e = root.querySelector("[value=strong]"), s = e.nextSibling.querySelector("small");
+    e.disabled = true; e.parentNode.title = t("The strong model is not installed; the README explains how to get it.");
+    s.textContent = "needs an extra file"; translate(s);
+    if (all.quality == "strong") { all.quality = "normal"; show(); changed("quality", true); }
+  }};
+}
+const remember = (name, all) => { try { const old = JSON.parse(localStorage[name] || "{}"); for (const k in all) if (typeof old[k] == typeof all[k]) all[k] = old[k]; } catch {} return all; };
+
+// ---- what is happening right now, in numbers and charts of the last two minutes
+const LONG = 120, NAMES = {small: "Light", middle: "Middle", normal: "Normal", strong: "Strong"};
+const loud = v => Math.max(0, Math.min(1, 1 + Math.log10(v + 1e-9) / 5)), db = v => v < 1e-8 ? "–" : Math.round(10 * Math.log10(v)) + " dB";
+const past = s => s < 60 ? t("{0} s ago", s) : t(s < 120 ? "1 min ago" : "2 min ago");
+const sec = v => t("{0} s", v.toFixed(2)), pct = v => Math.round(v * 100) + " %";
+class Monitor {
+  constructor(root) {
+    this.root = root; this.last = 0; this.clear();
+    root.innerHTML = `<h2>Right now</h2><dl class="tiles">${[["Delay", "until you hear it"], ["Load", "under 70 % is good"], ["Music taken out", "of the sound"], ["Interruptions", "since it was turned on"]].map(([a, b]) => `<div><dt>${a}</dt><dd>–</dd><small>${b}</small></div>`).join("")}</dl>
+<p class="hint err" hidden>The computer is busy, so a lighter model is in use for a while.</p>
+<div class="plots"><figure><figcaption>Sound <small class="key">What stays</small><small class="key out">Music taken out</small></figcaption><svg></svg></figure>
+<div class="pair"><figure><figcaption>Delay <small>line: ready, dashes: you hear it</small></figcaption><svg></svg></figure><figure><figcaption>Load <small>share of the time spent working</small></figcaption><svg></svg></figure></div><div class="tip" hidden></div></div>
+<p class="facts"></p><details><summary>Numbers as a table</summary><div class="scroll"><table></table></div></details>`;
+    this.tiles = [...root.querySelectorAll("dd")]; this.busy = root.querySelector(".hint"); this.plots = root.querySelector(".plots"); this.svgs = [...root.querySelectorAll("svg")];
+    this.tip = root.querySelector(".tip"); this.facts = root.querySelector(".facts"); this.table = root.querySelector("table"); this.more = root.querySelector("details");
+    this.more.ontoggle = () => { this.tabled = 0; this.draw(); };
+    for (const s of this.svgs) {
+      s.setAttribute("role", "img"); s.tabIndex = 0;
+      s.onpointermove = e => { const b = s.getBoundingClientRect(); this.at = this.time(b.width, e.clientX - b.left); this.over = s; this.draw(); };
+      s.onpointerleave = s.onblur = () => { this.at = null; this.draw(); };
+      s.onfocus = () => { if (s.matches(":focus-visible")) { this.at = this.clock(); this.over = s; this.draw(); } };
+      s.onkeydown = e => {
+        const step = {ArrowRight: 1, ArrowLeft: -1}[e.key]; if (!step) return;
+        e.preventDefault(); const i = this.near(this.at ?? this.clock()) + step;
+        if (this.rows[i]) { this.at = this.rows[i][1]; this.over = s; this.draw(); }
+      };
+    }
+  }
+  clear() { this.rows = []; this.at = null; this.stats = {}; this.zero = 0; }
+  // Rows of number, time, delay, ready, load, what stays and what was taken out.
+  add(rows, clock, stats) {
+    this.zero = performance.now() / 1000 - clock; this.stats = stats;
+    for (const r of rows) if (r[0] > this.last) { this.rows.push(r); this.last = r[0]; }
+    while (this.rows.length && this.rows[0][1] < clock - LONG - 5) this.rows.shift();
+    this.draw();
+  }
+  clock() { return performance.now() / 1000 - this.zero; }
+  // The charts begin with half a minute and grow to two.
+  long() { const s = this.rows.length ? this.clock() - this.rows[0][1] : 0; return [30, 60].find(v => s <= v) || LONG; }
+  time(w, x) { return this.clock() - this.long() * (1 - (x - 38) / (w - 48)); }
+  near(at) { let best = -1; this.rows.forEach((r, i) => { if (best < 0 || Math.abs(r[1] - at) < Math.abs(this.rows[best][1] - at)) best = i; }); return best; }
+  quiet() { const end = this.clock(); return !this.rows.some(r => r[1] > end - 5 && r[5] + r[6] > 1e-8); }
+  draw() {
+    if (this.root.hidden || !this.root.offsetParent || document.hidden) return;
+    const {rows, stats} = this, end = this.clock(), quiet = this.quiet(), fresh = rows.filter(r => r[1] > end - 4), mean = k => fresh.reduce((s, r) => s + r[k], 0) / fresh.length;
+    const [delay, load, out, gaps] = this.tiles;
+    put(delay, fresh.length ? t("{0} s", fresh.at(-1)[2].toFixed(1)) : "–"); put(load, quiet ? "–" : pct(mean(4)));
+    put(out, quiet ? "–" : pct(mean(6) / (mean(5) + mean(6)))); put(gaps, String(stats.gaps ?? 0));
+    const much = !quiet && mean(4) > .85; put(load.nextSibling, t(much ? "too much for this computer" : "under 70 % is good")); load.nextSibling.className = much ? "err" : "";
+    put(out.nextSibling, t(quiet ? "Nothing is playing." : "of the sound"));
+    this.busy.hidden = !stats.light || quiet;
+    const facts = [["Model in use", t(NAMES[stats.model] || "–")], ["On for", stats.since != null && span(stats.since)], ["Sound cleaned", stats.cleaned != null && span(stats.cleaned)], ["Files cleaned", stats.files]].filter(([, v]) => v);
+    const said = facts.map(([k, v]) => `${t(k)}: <b>${v}</b>`).join("</span><span>"); if (this.said != said) { this.said = said; this.facts.innerHTML = `<span>${said}</span>`; }
+    this.levels(this.svgs[0], end);
+    const top = Math.max(.5, ...rows.map(r => Math.max(r[2], r[3]))) * 1.3, unit = top > 5 ? 2 : top > 2 ? 1 : top > 1 ? .5 : .25;
+    this.line(this.svgs[1], end, 3, top, [0, 1, 2, 3, 4, 5].map(i => i * unit).filter(v => v < top), v => t("{0} s", +v.toFixed(2)), r => r[2], v => t("heard after {0}", sec(v)));
+    this.line(this.svgs[2], end, 4, Math.max(1.3, ...rows.map(r => r[4] * 1.1)), [0, .5, 1], pct, () => 1, () => t("limit"));
+    this.point(end); if (this.more.open) this.numbers(end);
+  }
+  frame(s, end) {
+    const w = s.clientWidth, h = s.clientHeight, long = this.long(), x = v => 38 + (w - 48) * (1 - (end - v) / long), low = h - 18;
+    s.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    const ago = `<text x="38" y="${h - 3}">${past(long)}</text><text x="${w - 10}" y="${h - 3}" text-anchor="end">${t("now")}</text>` + (w > 420 ? `<text x="${x(end - long / 2)}" y="${h - 3}" text-anchor="middle">${past(long / 2)}</text>` : "");
+    const cross = this.at == null || !this.rows.length ? "" : `<path d="M${x(this.rows[this.near(this.at)][1]).toFixed(1)} 4V${low}" stroke="var(--soft)"/>`;
+    return {w, x, low, ago, cross, wide: Math.max(1, Math.min(4, (w - 48) / long * .5 - 1)), shown: this.rows.filter(r => r[1] >= end - long)};
+  }
+  levels(s, end) {
+    const {w, x, low, ago, cross, wide, shown} = this.frame(s, end), mid = low / 2 + 2;
+    const bars = (k, up) => shown.map(r => { const v = loud(r[k]) * (mid - 4); return v < 1 ? "" : `M${x(r[1]).toFixed(1)} ${mid + up}v${(up * v).toFixed(1)}`; }).join("");
+    s.innerHTML = `<path d="M38 ${mid}H${w - 10}" stroke="var(--line)"/>${cross}<g stroke-width="${wide.toFixed(1)}" fill="none"><path d="${bars(5, -1)}" stroke="var(--kept)"/><path d="${bars(6, 1)}" stroke="var(--gone)"/></g>${ago}`;
+    s.setAttribute("aria-label", t("Sound") + ". " + t("Charts of the last two minutes. Left and right arrow keys read the values."));
+  }
+  line(s, end, k, top, ticks, says, limit, name) {
+    const {w, x, low, ago, cross, shown} = this.frame(s, end), y = v => 8 + (low - 8) * (1 - v / top);
+    // Nothing is drawn where nothing was measured.
+    const path = of => shown.map((r, i) => `${i && r[1] - shown[i - 1][1] < 3 ? "L" : "M"}${x(r[1]).toFixed(1)} ${y(of(r)).toFixed(1)}`).join("");
+    const grid = ticks.map(v => `<path d="M38 ${y(v).toFixed(1)}H${w - 10}" stroke="var(--line)"/><text x="32" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${says(v)}</text>`).join("");
+    const z = shown.at(-1), fresh = z && end - z[1] < 3, most = z && limit(z);
+    s.innerHTML = grid + cross + (z ? `<path d="${path(limit)}" fill="none" stroke="var(--soft)" stroke-width="1.5" stroke-dasharray="6 4"/><path d="${path(r => r[k])}" fill="none" stroke="var(--kept)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>${fresh ? `<circle cx="${x(z[1])}" cy="${y(z[k])}" r="4" fill="var(--kept)" stroke="var(--card)" stroke-width="2"/>` : ""}<text x="${w - 10}" y="${y(most) - 6}" text-anchor="end">${name(most)}</text>` : "") + ago;
+    s.setAttribute("aria-label", `${t(k == 3 ? "Delay" : "Load")}. ${z ? says(z[k]) : ""} ${t("Charts of the last two minutes. Left and right arrow keys read the values.")}`);
+  }
+  point(end) {
+    const r = this.at != null && this.rows[this.near(this.at)]; this.tip.hidden = !r; if (!r) return;
+    this.tip.innerHTML = `<em>${t("{0} s ago", Math.max(0, Math.round(end - r[1])))}</em>` + [["What stays", db(r[5])], ["Music taken out", db(r[6])], ["Ready after", sec(r[3])], ["Heard after", sec(r[2])], ["Load", pct(r[4])]].map(([a, b]) => `<span>${t(a)}</span><b dir="ltr">${b}</b>`).join("");
+    const a = this.plots.getBoundingClientRect(), b = this.over.getBoundingClientRect(), x = b.left - a.left + 38 + (b.width - 48) * (1 - (end - r[1]) / this.long()), wide = this.tip.offsetWidth;
+    this.tip.style.left = Math.max(0, Math.min(a.width - wide, x + (x + wide + 14 > a.width ? -wide - 12 : 12))) + "px"; this.tip.style.top = b.top - a.top + 6 + "px";
+    if (this.over == document.activeElement) this.over.setAttribute("aria-label", this.tip.innerText.replace(/\s+/g, " "));
+  }
+  // Averages of ten seconds each. Not renewed all the time, so that they can be read.
+  numbers(end) {
+    if (performance.now() - (this.tabled || 0) < 5000 && this.tabled) return; this.tabled = performance.now();
+    const line = (tag, all) => `<tr>${all.map(v => `<${tag}>${v}</${tag}>`).join("")}</tr>`;
+    let html = line("th", ["Time", "What stays", "Music taken out", "Ready after", "Heard after", "Load"].map(s => t(s)));
+    for (let from = 0; from < LONG; from += 10) {
+      const some = this.rows.filter(r => end - r[1] >= from && end - r[1] < from + 10); if (!some.length) continue;
+      const m = k => some.reduce((s, r) => s + r[k], 0) / some.length;
+      html += line("td", [from ? t("{0} s ago", from) : t("now"), `<bdi dir="ltr">${db(m(5))}</bdi>`, `<bdi dir="ltr">${db(m(6))}</bdi>`, sec(m(3)), sec(m(2)), pct(m(4))]);
+    }
+    this.table.innerHTML = html;
+  }
+}
+const now = {computer: new Monitor($("c-now")), tab: new Monitor($("t-now"))};
+setInterval(() => { for (const m of Object.values(now)) m.draw(); }, 1000);
 
 // ---- the app: a switch for everything the computer plays
-let app = null;
-async function tell(path, method = "POST") { show(await (await call(method, "api/app" + path)).json()); }
+let app = null, asked = 0, sending = 0;
+const mine = {quality: "normal", sounds: "all", delay: "auto", keep: 0};
+const myOptions = options($("c-options"), mine, "delay", (key, final) => { if (final && app) tell(`?${key}=${mine[key]}`).catch(wrong); });
+async function tell(path, method = "POST") {
+  const change = method == "POST", turn = change ? ++asked : asked;
+  if (change) sending++;
+  try {
+    const a = await (await call(method, "api/app" + path)).json();
+    // An answer from before the newest change would put the choices back.
+    if (turn == asked && sending == +change) show(a);
+  } finally { if (change) sending--; }
+}
 function show(a) {
-  const first = !app; app = a;
-  if (first) {
-    if (!a.lang) tell("?lang=" + lang).catch(() => {});
-    else if (a.lang != lang) speak(a.lang);
-    $("quality").value = a.quality; $("sounds").value = a.sounds; $("keep").value = a.keep; $("keepOut").textContent = a.keep + " %"; $("delay").value = a.delay;
-    $("app").hidden = $("delayRow").hidden = !a.live; $("more").hidden = false;
-    const f = $("for").firstChild; f.en = a.live ? "For everything this computer plays, and for files. Listening to a tab has its own options below." : "For files. Listening to a tab has its own options below."; f.data = t(f.en);
-    if (!a.strong) { pick("tq").strong.disabled = true; if (tab.quality == "strong") pick("tq")[tab.quality = "normal"].checked = true; follow(); }
-    $("quality").querySelector("[value=strong]").disabled = !a.strong; $("quality").title = a.strong ? "" : t("The strong model is not installed; the README explains how to get it.");
-  }
-  $("sounds").disabled = $("quality").value == "strong";
+  app = a;
+  if (document.activeElement?.type != "range") { for (const k in mine) mine[k] = a[k]; myOptions.show(); }
   $("login").checked = a.login;
   $("power").setAttribute("aria-checked", a.on); $("power").classList.toggle("wait", a.state == "starting");
-  const late = /Delay ([\d.]+)/.exec(a.note);
   const [head, note] = {
-    on: ["Music is off. Voices are on.", late && t(a.shifts ? "Sound arrives {0} s late; players shift the picture to match if they can." : "Sound arrives {0} s late, and pictures do not wait for it. For a video in the browser, listen to its tab below: there both stay together.", late[1])],
+    on: ["Music is off. Voices are on.", t(a.shifts ? "Players shift the picture to match the sound, if they can." : "Pictures do not wait for the sound. For a video in the browser, use “Browser tab” above: there both stay together.")],
     waiting: a.note.startsWith("Waiting") ? ["Your Mac asks for permission", t("Allow Mute Music to record system audio. If you see no question, turn it on in System Settings, Privacy & Security, Screen & System Audio Recording, then press the switch twice. Until then everything plays as usual.")] : ["Ready", t("The music goes as soon as something plays.")],
     starting: ["Getting ready…", ""], failed: ["That did not work", a.note],
     off: ["Everything plays as usual", t("Press to remove music from everything this computer plays")]
   }[a.state];
-  if ($("state").textContent != t(head)) $("state").textContent = t(head);
-  $("note").textContent = note || ""; $("note").className = a.state == "failed" ? "err" : "";
+  put($("state"), t(head)); put($("note"), note || ""); $("note").className = a.state == "failed" ? "err" : "";
+  badge("computer", a.state == "on" ? "●" : ""); $("c-now").hidden = a.state != "on";
+  if (a.stats) now.computer.add(a.samples, a.stats.clock, a.stats);
 }
 const wrong = e => { $("note").textContent = e.message; $("note").className = "err"; };
 $("power").onclick = () => tell("?on=" + (app.on ? 0 : 1)).catch(wrong);
 $("lang").onclick = () => { speak(lang == "ar" ? "en" : "ar"); if (app) tell("?lang=" + lang).catch(wrong); };
-$("login").onchange = e => tell("/login?on=" + (e.target.checked ? 1 : 0)).catch(wrong);
-$("quit").onclick = async () => { await tell("/quit").catch(() => {}); app = null; document.querySelector("main").innerHTML = "<h1></h1>"; document.querySelector("h1").textContent = t("The app has ended. You can close this window."); };
-$("keep").oninput = e => $("keepOut").textContent = e.target.value + " %";
-const wish = () => "keep=" + $("keep").value + "&sounds=" + $("sounds").value + "&quality=" + $("quality").value;
-for (const id of ["quality", "sounds", "keep", "delay"]) $(id).onchange = () => {
-  $("sounds").disabled = $("quality").value == "strong";
-  if (app) tell("?" + wish() + "&delay=" + $("delay").value).catch(wrong);
-};
-speak(lang);
-(async () => {
-  const r = await fetch("api/app").catch(() => null);
-  if (!r?.ok) return;
-  show(await r.json());
-  for (;;) {
-    await new Promise(f => setTimeout(f, document.hidden ? 3000 : 700));
-    if (!app) return;
-    await tell("", "GET").catch(() => { $("state").textContent = t("The server did not answer properly."); });
-  }
-})();
+$("login").onchange = e => tell("/login?on=" + (e.target.checked ? 1 : 0)).catch(e => { wrong(e); place("computer"); });
+// Only words, and perhaps a button, instead of the page.
+function over(words, button) {
+  app = null; const main = document.querySelector("main"); main.innerHTML = "<h1></h1>"; main.firstChild.textContent = t(words);
+  if (button) { const b = document.createElement("button"); b.className = "go"; b.style.marginTop = "1rem"; b.textContent = t(button); b.onclick = () => location.reload(); main.append(b); }
+}
+$("quit").onclick = async () => { await tell("/quit").catch(() => {}); if (live) stop(); over("The app has ended. You can close this window."); };
+// One window is enough: a new one takes the place of an older one, unless that is
+// busy with something that would end with it.
+function onlyWindow() {
+  const door = new BroadcastChannel("mute-music");
+  door.onmessage = ({data}) => {
+    if (data == "busy") { $("other").hidden = false; return; }
+    if (live || uploads) return door.postMessage("busy");
+    door.close(); window.close();
+    // Not every browser lets a page close its window.
+    setTimeout(() => over("Mute Music is open in another window.", "Use it here"), 300);
+  };
+  door.postMessage("new");
+}
 async function call(method, path, body) {
   const r = await fetch(path, {method, headers: H, body});
   if (!r.ok) throw Error((await r.json().catch(() => ({}))).error || t("The server did not answer properly."));
@@ -195,46 +365,59 @@ async function call(method, path, body) {
 }
 
 // ---- files
-function add(file) {
+let uploads = 0;
+const working = new Map(), forFiles = remember("files", {quality: "normal", sounds: "all", keep: 0});
+const fileOptions = options($("f-options"), forFiles, null, () => localStorage.files = JSON.stringify(forFiles));
+// How far all files are, next to the name of the place.
+const progress = () => badge("files", working.size ? Math.floor([...working.values()].reduce((a, b) => a + b, 0) / working.size * 100) + " %" : "");
+function row(title) {
   const li = document.createElement("li");
   li.innerHTML = '<div class="row"><span class="name"></span><span class="what"></span><a class="btn go" hidden>Save</a><button>Remove</button></div><progress max="1" value="0"></progress>';
-  const [name, what, save, del] = li.querySelector(".row").children, bar = li.querySelector("progress");
-  name.textContent = file.name; bar.setAttribute("aria-label", "Progress for " + file.name);
-  del.setAttribute("aria-label", "Remove " + file.name);
-  save.textContent = t("Save"); del.textContent = t("Remove");
-  $("jobs").prepend(li);
-  let id, gone = false;
-  const up = new XMLHttpRequest();
-  del.onclick = () => { gone = true; up.abort(); li.remove(); if (id) call("DELETE", "api/jobs/" + id).catch(() => {}); };
-  const fail = m => { bar.hidden = true; what.textContent = m; what.className = "what err"; };
-  up.open("POST", "api/jobs?" + wish());
-  up.setRequestHeader("X-Mute-Music", "1");
-  up.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
-  up.upload.onprogress = e => { what.textContent = t("Uploading"); bar.value = e.loaded / e.total; };
-  up.onerror = () => fail(t("The upload was interrupted."));
-  up.onload = async () => {
-    let r = {}; try { r = JSON.parse(up.responseText); } catch {}
-    if (up.status != 201) return fail(r.error || t("The upload failed."));
-    id = r.id;
-    if (gone) return call("DELETE", "api/jobs/" + id).catch(() => {});
-    for (let misses = 0; !gone;) {
+  translate(li);
+  const [name, what, save, del] = li.querySelector(".row").children, bar = li.querySelector("progress"), me = {li, bar, what, gone: false};
+  name.textContent = title; bar.setAttribute("aria-label", title); del.setAttribute("aria-label", t("Remove") + " " + title);
+  const done = () => { working.delete(me); progress(); };
+  me.far = v => { bar.value = v; working.set(me, v); progress(); };
+  me.fail = m => { bar.hidden = true; what.textContent = m; what.className = "what err"; done(); };
+  del.onclick = () => { me.gone = true; me.up?.abort(); li.remove(); done(); if (me.id) call("DELETE", "api/jobs/" + me.id).catch(() => {}); };
+  me.follow = async () => {
+    for (let misses = 0; !me.gone && li.isConnected;) {
       let j;
-      try { j = await (await call("GET", "api/jobs/" + id)).json(); misses = 0; }
-      catch (e) { if (++misses > 5) return fail(e.message); await new Promise(f => setTimeout(f, 1000)); continue; }
-      if (j.state == "failed") return fail(j.error);
+      try { j = await (await call("GET", "api/jobs/" + me.id)).json(); misses = 0; }
+      catch (e) { if (++misses > 5) return me.fail(e.message); await new Promise(f => setTimeout(f, 1000)); continue; }
+      if (me.gone) return;
+      if (j.state == "failed") return me.fail(j.error);
       if (j.state == "done") {
-        bar.hidden = true; what.textContent = ""; name.textContent = j.name;
-        save.href = "api/jobs/" + id + "/file?save"; save.hidden = false;
+        bar.hidden = true; what.textContent = ""; name.textContent = j.name; done();
+        save.href = "api/jobs/" + me.id + "/file?save"; save.hidden = false;
         const m = document.createElement(j.video ? "video" : "audio");
-        m.controls = true; m.preload = "metadata"; m.src = "api/jobs/" + id + "/file"; li.append(m);
+        m.controls = true; m.preload = "metadata"; m.src = "api/jobs/" + me.id + "/file"; li.append(m);
         return;
       }
-      what.textContent = j.state == "waiting" ? t("Waiting") : t("Removing music {0} %", Math.round(j.progress * 100));
-      bar.value = j.progress;
-      await new Promise(f => setTimeout(f, 400));
+      put(what, j.state == "waiting" ? t("Waiting") : t("Removing music {0} %", Math.round(j.progress * 100)) + (j.left == null ? "" : ", " + t("about {0} left", span(j.left))));
+      me.far(j.progress);
+      await new Promise(f => setTimeout(f, 500));
     }
   };
-  up.send(file);
+  $("jobs").prepend(li);
+  return me;
+}
+function add(file) {
+  const me = row(file.name), up = me.up = new XMLHttpRequest();
+  up.open("POST", `api/jobs?keep=${forFiles.keep}&sounds=${forFiles.sounds}&quality=${forFiles.quality}`);
+  up.setRequestHeader("X-Mute-Music", "1");
+  up.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
+  up.upload.onprogress = e => { put(me.what, t("Uploading")); me.bar.value = e.loaded / e.total; };
+  up.onerror = () => me.fail(t("The upload was interrupted."));
+  up.onloadend = () => uploads--;
+  up.onload = () => {
+    let r = {}; try { r = JSON.parse(up.responseText); } catch {}
+    if (up.status != 201) return me.fail(r.error || t("The upload failed."));
+    me.id = r.id;
+    if (me.gone) return call("DELETE", "api/jobs/" + me.id).catch(() => {});
+    me.follow();
+  };
+  uploads++; up.send(file);
 }
 $("pick").onchange = e => { [...e.target.files].forEach(add); e.target.value = ""; };
 const drop = $("drop");
@@ -266,6 +449,8 @@ registerProcessor("play", class extends AudioWorkletProcessor {
     this.a = this.z = this.n = 0;
     this.port.onmessage = ({data: m}) => {
       if (m.music != null) { this.want = m.music; return; }
+      // How long before its time the sound is here.
+      this.port.postMessage({ahead: this.end - this.now});
       this.q.push({at: this.end, y: m.y, x: m.x}); this.end += m.y.length / 2;
     };
   }
@@ -289,14 +474,11 @@ let live = null;
 const say = (m, bad) => { $("say").textContent = m; $("say").className = bad ? "err" : ""; };
 
 // What was chosen for listening to a tab; remembered by the browser.
-const tab = {quality: "normal", sounds: "all", late: "auto", keep: 0, volume: 100, picture: true};
-try { const old = JSON.parse(localStorage.tab || "{}"); for (const k in tab) if (typeof old[k] == typeof tab[k]) tab[k] = old[k]; if (!old.late && old.delay > 1) tab.late = old.delay; } catch {}
-const pick = name => Object.fromEntries([...document.getElementsByName(name)].map(e => [e.value, e]));
-const RADIOS = {tq: "quality", ts: "sounds", td: "late"};
+const tab = remember("tab", {quality: "normal", sounds: "all", late: "auto", keep: 0, volume: 100, picture: true});
+const tabOptions = options($("t-options"), tab, "late", (key, final) => { follow(); if (final && key != "keep" && live) change(live); });
 // Shows the choices, and uses those that need no new start.
 function follow() {
-  $("ts").disabled = tab.quality == "strong";
-  $("tkOut").textContent = tab.keep + " %"; $("tvOut").textContent = tab.volume + " %";
+  $("tvOut").textContent = tab.volume + " %";
   localStorage.tab = JSON.stringify(tab);
   const me = live; if (!me) return;
   const music = me.original ? 1 : tab.keep / 100;
@@ -304,12 +486,7 @@ function follow() {
   me.out?.gain.setTargetAtTime(tab.volume / 100, me.ctx.currentTime, .03);
   $("screen").hidden = $("full").hidden = !tab.picture;
 }
-for (const name in RADIOS) {
-  const all = pick(name), k = RADIOS[name]; (all[tab[k]] || all[tab[k] = Object.keys(all)[k == "quality" ? 1 : 0]]).checked = true;
-  for (const e of Object.values(all)) e.onchange = () => { tab[k] = e.value; follow(); if (live) change(live); };
-}
-$("tk").value = tab.keep; $("tv").value = tab.volume; $("tp").checked = tab.picture;
-$("tk").oninput = e => { tab.keep = +e.target.value; follow(); };
+$("tv").value = tab.volume; $("tp").checked = tab.picture;
 $("tv").oninput = e => { tab.volume = +e.target.value; follow(); };
 $("tp").onchange = e => { tab.picture = e.target.checked; follow(); };
 for (const e of document.getElementsByName("hear")) e.onchange = () => { if (live) { live.original = e.value == "original"; follow(); } };
@@ -329,12 +506,13 @@ async function start() {
     audio: {suppressLocalAudioPlayback: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false},
     systemAudio: "include", selfBrowserSurface: "exclude", surfaceSwitching: "exclude"
   });
-  const me = live = {media, on: true, turn: 0, original: false, ids: new Set()};
+  const me = live = {media, on: true, turn: 0, original: false, ids: new Set(), began: performance.now(), sum: [0, 0, 0], lost: 0, steps: 0};
+  now.tab.clear(); now.tab.last = 0;
   try {
     if (!media.getAudioTracks().length) throw Error(t("No sound was shared. Try again and turn on “share tab audio”."));
     media.getTracks().forEach(t => t.onended = () => me.on && stop());
-    pick("hear").clean.checked = true; $("wait").hidden = false;
-    $("start").hidden = true; $("stop").hidden = $("hear").hidden = $("levels").hidden = false; follow();
+    document.querySelector("[name=hear][value=clean]").checked = true; badge("tab", "●"); $("wait").hidden = false;
+    $("start").hidden = true; $("stop").hidden = $("hear").hidden = $("player").hidden = $("t-now").hidden = false; follow();
     $("stop").focus();
     await change(me, true);
     if (!me.on) return;
@@ -360,7 +538,7 @@ async function change(me, first) {
 }
 async function open(me, first) {
   const turn = me.turn; me.trouble = false;
-  if (me.next) { close(me, me.next); me.next = null; }
+  if (me.next) { leave(me, me.next); me.next = null; }
   say(t(first ? "Getting ready…" : "Changing over; you keep hearing the earlier choice until then."));
   let s;
   try {
@@ -382,6 +560,12 @@ async function open(me, first) {
   } finally { if (s) end(me, s.id); }
 }
 const end = (me, id) => call("DELETE", "api/stream/" + id).then(() => me.ids.delete(id), () => {});
+// One more row for the charts: what was heard since the last one.
+function sample(me, c, ahead) {
+  const [kept, gone, n] = me.sum, at = performance.now() / 1000, late = lag(me); if (!n || at - (me.told || 0) < .48) return;
+  me.sum = [0, 0, 0]; me.told = at;
+  now.tab.add([[++me.steps, at, late, Math.max(0, late - ahead / c.s.rate), c.load || 0, kept / n, gone / n]], at, {gaps: me.lost, model: c.model, since: (performance.now() - me.began) / 1000});
+}
 // The way of the sound: from the tab, through the program, to the speakers.
 function join(me, s, asked) {
   const ctx = me.ctx, delay = s.buffer + Math.round(s.rate * .1); // network and scheduling
@@ -391,17 +575,18 @@ function join(me, s, asked) {
   play.connect(fade); fade.connect(me.out);
   play.port.onmessage = ({data: m}) => {
     if (!c.on) return;
-    if (m.gaps) c.gaps = m.gaps;
+    if (m.gaps) { c.gaps = m.gaps; if (me.now == c) me.lost++; }
+    if (m.ahead != null && me.now == c) sample(me, c, m.ahead);
     if (m.begun) {
       const old = me.now; me.now = c; me.next = null; $("wait").hidden = true;
       if (old) {
         const at = ctx.currentTime;
         for (const [g, from, to] of [[fade.gain, 0, 1], [old.fade.gain, 1, 0]]) { g.setValueAtTime(from, at); g.linearRampToValueAtTime(to, at + .08); }
-        setTimeout(() => close(me, old), 200);
+        setTimeout(() => leave(me, old), 200);
       }
       report(me);
     }
-    if (m.kept != null && me.now == c) for (const k of ["kept", "gone"]) $(k).style.transform = `scaleX(${Math.max(0, Math.min(1, 1 + Math.log10(m[k] + 1e-9) / 5)).toFixed(3)})`;
+    if (m.kept != null && me.now == c) { me.sum[0] += m.kept; me.sum[1] += m.gone; me.sum[2]++; }
   };
   // The original, held back as long as the program holds back its answer.
   let held = new Int16Array(s.trail * 2);
@@ -413,7 +598,8 @@ function join(me, s, asked) {
       while (c.on && n >= s.step) {
         const b = new Int16Array(Math.min(n, Math.floor(s.maxStep / 2048) * 2048) * 2);
         let i = 0; while (i < b.length) { const p = q.shift(); b.set(p, i); i += p.length; n -= p.length / 2; }
-        const y = new Int16Array(await (await call("POST", "api/stream/" + s.id, b)).arrayBuffer()), x = late(b);
+        const r = await call("POST", "api/stream/" + s.id, b), y = new Int16Array(await r.arrayBuffer()), x = late(b);
+        c.load = +r.headers.get("X-Load"); c.model = r.headers.get("X-Model");
         play.port.postMessage({y, x}, [y.buffer, x.buffer]);
       }
     } catch (e) { if (c.on) { stop(); say(e.message, true); } }
@@ -423,7 +609,7 @@ function join(me, s, asked) {
   me.source.connect(take);
   return c;
 }
-function close(me, c) {
+function leave(me, c) {
   if (!c.on) return; c.on = false;
   try { me.source.disconnect(c.take); } catch {}
   c.play.disconnect(); c.fade.disconnect();
@@ -466,10 +652,10 @@ function picture(me) {
 }
 function stop() {
   const me = live; if (!me) return; live = null; me.on = false; clearInterval(me.timer);
-  for (const c of [me.now, me.next]) if (c) close(me, c);
+  for (const c of [me.now, me.next]) if (c) leave(me, c);
   me.media.getTracks().forEach(t => t.stop()); me.ctx?.close();
   if (me.video) { me.video.srcObject = null; me.video.remove(); }
-  $("start").hidden = false; $("stop").hidden = $("hear").hidden = $("levels").hidden = $("full").hidden = $("screen").hidden = true;
+  $("start").hidden = false; $("stop").hidden = $("hear").hidden = $("player").hidden = $("t-now").hidden = $("full").hidden = $("screen").hidden = true; badge("tab", "");
   $("view").width = $("view").width; say("");
 }
 $("start").onclick = async () => {
@@ -479,5 +665,28 @@ $("start").onclick = async () => {
 };
 $("stop").onclick = () => { stop(); $("start").focus(); };
 $("full").onclick = () => $("view").requestFullscreen();
+
+// ---- the start
+speak(lang);
+(async () => {
+  const r = await fetch("api/app?after=0").catch(() => null);
+  const a = r?.ok ? await r.json() : null;
+  $("nav").hidden = false; $("own").hidden = !a;
+  if (!a) return place(localStorage.place == "tab" ? "tab" : "files");
+  $("go-computer").hidden = !a.live;
+  place(PLACES.includes(localStorage.place) && (a.live || localStorage.place != "computer") ? localStorage.place : a.live ? "computer" : "files");
+  if (a.lang && a.lang != lang) speak(a.lang);
+  show(a);
+  if (!a.lang) tell("?lang=" + lang).catch(() => {});
+  if (!a.strong) for (const o of [myOptions, fileOptions, tabOptions]) o.noStrong();
+  onlyWindow();
+  // Files that an earlier window brought.
+  for (const j of await (await call("GET", "api/jobs")).json()) { const me = row(j.name); me.id = j.id; me.follow(); }
+  for (;;) {
+    await new Promise(f => setTimeout(f, document.hidden ? 3000 : 700));
+    if (!app) return;
+    await tell("?after=" + now.computer.last, "GET").catch(() => { if (app) put($("state"), t("The server did not answer properly.")); });
+  }
+})();
 </script>
 </html>

@@ -7,13 +7,14 @@
 //! players how long the processing takes, so they delay the picture to match.
 
 use super::{secs, stop_on_signals, Feed, Work};
-use crate::{opts::Opts, to_bytes, to_frames, Res};
+use crate::{once, opts::Opts, to_bytes, to_frames, Res};
 use mute_music::stream::Frame;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{mpsc, Arc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const NAME: &str = "mute-music";
 const TITLE: &str = "No Music";
@@ -126,6 +127,16 @@ context.modules = [
 }
 
 pub fn run(o: &Opts) -> Res<()> {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
+    // Two at a time would feed each other. An earlier one may just be ending.
+    let start = Instant::now();
+    let _only = loop {
+        match once::lock(&dir.join("mute-music-live.lock")) {
+            Some(l) => break l,
+            None if start.elapsed() < Duration::from_secs(3) => std::thread::sleep(Duration::from_millis(100)),
+            None => return Err("live mode is already running".into()),
+        }
+    };
     let speakers = match &o.output {
         Some(s) => s.clone(),
         None => default_sink("default.audio.sink")?
@@ -166,7 +177,6 @@ pub fn run(o: &Opts) -> Res<()> {
     let mut from_apps = recorder.stdout.take().unwrap();
     kids.0.push(recorder);
 
-    let dir = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, Into::into);
     let conf = dir.join(format!("mute-music-{}.conf", std::process::id()));
     std::fs::write(&conf, filter_config(secs(work.plan.delay)))?;
     kids.0.push(spawn(Command::new("pipewire").arg("-c").arg(&conf).stdin(Stdio::null()))?);

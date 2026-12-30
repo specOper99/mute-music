@@ -69,11 +69,34 @@ cargo install --path .
 mute-music app
 ```
 
-opens a window with one large switch, and settings for quality, delay and what to
-keep. Closing the window does not stop anything: the app stays in the taskbar (the
-menu bar on a Mac). Its icon is green while music is removed. The menu of the icon
-opens the window again, turns the switch, and quits. *Start with the computer*
-is off until you choose it.
+opens a window with three places:
+
+* **This computer**: one large switch for everything the computer plays
+* **Files**: drop them in, and get cleaned copies
+* **Browser tab**: listen to one tab, with its picture in step
+
+Each has its own options for quality and what to keep. Closing the window does not
+stop anything: the app stays in the taskbar (the menu bar on a Mac), and files go
+on. *Start with the computer* is off until you choose it.
+
+While music is being removed, *Right now* shows the numbers, with charts of the last
+two minutes:
+
+| | Meaning |
+|---|---|
+| Delay | how late you hear the sound. The chart also shows when it is ready; if that takes longer, there is a gap |
+| Load | the part of the time spent working. Below about 70 % works well |
+| Music taken out | its share of what is playing at the moment |
+| Interruptions | how often the computer was too busy and the sound broke off |
+
+The icon is green while music is removed, grey when it is off, and has a dot when it
+is getting ready (orange) or something did not work (red). Its menu shows what is
+happening, turns the switch, and changes quality, what to keep and the delay without
+opening the window. On Windows and most Linux desktops, a click with the middle
+button turns the switch too.
+
+Only one app runs at a time. Starting it again opens the window of the one that is
+already running, and a new window takes the place of the old one.
 
 The window is a page shown by your browser, which only this computer can open. On
 GNOME the icon needs the *AppIndicator* extension, which Ubuntu already has.
@@ -373,7 +396,8 @@ bits per number, which changes the scores for speech by less than 0.1 dB. Tests 
 | `src/weights.rs` | reading the compressed models |
 | `src/stream.rs` | windows, crossfades, stereo |
 | `src/singing.rs` | finding singing by its pitch, for `--remove-singing` |
-| `src/app.rs`, `tray/` | the app in the background and its icon on each system |
+| `src/app.rs`, `once.rs`, `tray/` | the app in the background, only once, and its icon on each system |
+| `src/stats.rs` | the numbers for the window and the icon |
 | `src/live/`, `pace.rs` | taking over the sound of each system, and delay control |
 | `src/media.rs`, `serve.rs`, `page.html` | files and the web page |
 | `site/` | the public web page |

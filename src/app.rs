@@ -3,14 +3,18 @@
 //!
 //! Live mode runs as a second process of this program, so that a problem there
 //! can never take the app down with it.
+//!
+//! Only one app runs at a time. Another start asks the first to open its window.
 
 use crate::opts::Opts;
-use crate::{serve, tray, Res};
+use crate::stats::{Sample, Watch};
+use crate::{once, serve, tray, Res};
 use mute_music::strong;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -63,6 +67,15 @@ impl Settings {
         format!("on={}\nquality={}\nsounds={}\nkeep={}\n{}={}\nlang={}\n", self.on as u8, self.quality, self.sounds, self.keep, if self.delay.is_some() { "wait" } else { "delay" }, self.late(), self.lang)
     }
 
+    /// The choice called `name`, in the words of the web page.
+    pub fn choice(&self, name: &str) -> String {
+        match name {
+            "quality" => self.quality.clone(),
+            "sounds" => self.sounds.clone(),
+            _ => self.late(),
+        }
+    }
+
     fn late(&self) -> String {
         self.delay.map_or("auto".into(), |d| d.to_string())
     }
@@ -112,6 +125,14 @@ pub struct App {
     inner: Mutex<Inner>,
     changed: Condvar,
     work: Mutex<mpsc::Sender<Do>>,
+    watch: Mutex<Watch>,
+    /// Whether it starts with the computer; asking the system takes a moment.
+    login: AtomicBool,
+    /// Set once it is about to end. It answers nobody then, so that a new start
+    /// waits for its place instead of leaving it to this one.
+    ending: AtomicBool,
+    /// When the window was opened last.
+    shown: Mutex<Option<Instant>>,
     folder: PathBuf,
     pub url: String,
 }
@@ -169,23 +190,43 @@ fn ask_running(port: u16, show: bool) -> bool {
     ask().unwrap_or(false)
 }
 
+/// Waits until this is the only app. None if another one is running; it was asked
+/// to open its window if `show` is set.
+fn only_one(folder: &Path, show: bool) -> Res<Option<once::Lock>> {
+    let start = Instant::now();
+    loop {
+        // The lock decides, also if two are started at the same moment. The other
+        // may be starting, so that nobody knows its port yet, or just be ending.
+        let lock = once::lock(&folder.join("lock"));
+        // Version 0.3 and older have no lock, so ask in any case.
+        let port = std::fs::read_to_string(folder.join("port")).ok().and_then(|t| t.trim().parse().ok());
+        if port.is_some_and(|p| ask_running(p, show)) {
+            return Ok(None);
+        }
+        if lock.is_some() {
+            return Ok(lock);
+        }
+        if start.elapsed() > Duration::from_secs(15) {
+            return Err("Mute Music is already running, but it does not answer. End it, or log out and in again".into());
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+}
+
 pub fn run(o: &Opts) -> Res<()> {
     let folder = folder();
     std::fs::create_dir_all(&folder)?;
     if o.install {
         return install();
     }
-    // One app is enough: another start only opens its window.
-    let note = folder.join("port");
-    if let Some(port) = std::fs::read_to_string(&note).ok().and_then(|t| t.trim().parse().ok()) {
-        if ask_running(port, !o.hidden) {
-            println!("Mute Music is already running.");
-            return Ok(());
-        }
-    }
+    // Held until the program ends.
+    let Some(_only) = only_one(&folder, !o.hidden)? else {
+        println!("Mute Music is already running.");
+        return Ok(());
+    };
     let listener = TcpListener::bind(("127.0.0.1", o.port)).or_else(|_| TcpListener::bind(("127.0.0.1", 0)))?;
     let port = listener.local_addr()?.port();
-    std::fs::write(&note, port.to_string())?;
+    std::fs::write(folder.join("port"), port.to_string())?;
 
     let mut settings = Settings::default();
     settings.read(&std::fs::read_to_string(folder.join("settings")).unwrap_or_default(), '\n');
@@ -198,6 +239,10 @@ pub fn run(o: &Opts) -> Res<()> {
         inner: Mutex::new(Inner { settings, state: State::Off, version: 0 }),
         changed: Condvar::new(),
         work: Mutex::new(tx),
+        watch: Mutex::default(),
+        login: AtomicBool::new(starts_at_login()),
+        ending: AtomicBool::new(false),
+        shown: Mutex::default(),
         folder,
         url: format!("http://127.0.0.1:{port}/"),
     });
@@ -244,14 +289,35 @@ impl App {
         (i.settings.clone(), i.state.clone())
     }
 
-    /// Whether music is being removed right now.
-    pub fn is_on(&self) -> bool {
-        matches!(self.lock().state, State::On(_))
+    /// The numbers of the last minutes.
+    pub fn watch(&self) -> MutexGuard<'_, Watch> {
+        self.watch.lock().unwrap()
     }
 
-    /// Waits until something is newer than `version` and returns what that is.
-    pub fn wait(&self, version: u64) -> u64 {
-        self.changed.wait_while(self.lock(), |i| i.version <= version).unwrap().version
+    pub fn starts_at_login(&self) -> bool {
+        self.login.load(Relaxed)
+    }
+
+    pub fn start_at_login(&self, on: bool) -> Res<()> {
+        start_at_login(on)?;
+        self.login.store(on, Relaxed);
+        self.update(|_| ());
+        Ok(())
+    }
+
+    /// Changes the state of live mode.
+    fn turn(&self, state: State) {
+        let on = matches!(state, State::On(_));
+        if on != matches!(self.lock().state, State::On(_)) {
+            self.watch().turned(on);
+        }
+        self.update(|i| i.state = state);
+    }
+
+    /// Waits until something is newer than `version`, but not longer than `most`,
+    /// and returns what is newest.
+    pub fn wait(&self, version: u64, most: Duration) -> u64 {
+        self.changed.wait_timeout_while(self.lock(), most, |i| i.version <= version).unwrap().0.version
     }
 
     /// Whether to speak Arabic.
@@ -285,10 +351,25 @@ impl App {
     }
 
     pub fn show(&self) {
-        open_window(&self.url);
+        // Whoever clicks twice wants one window.
+        let mut shown = self.shown.lock().unwrap();
+        if shown.is_none_or(|s| s.elapsed() > Duration::from_secs(1)) {
+            *shown = Some(Instant::now());
+            open_window(&self.url);
+        }
+    }
+
+    pub fn is_ending(&self) -> bool {
+        self.ending.load(Relaxed)
+    }
+
+    /// Says that it is about to end.
+    pub fn ending(&self) {
+        self.ending.store(true, Relaxed);
     }
 
     pub fn quit(&self) -> ! {
+        self.ending();
         let (tx, rx) = mpsc::channel();
         let _ = self.work.lock().unwrap().send(Do::Quit(tx));
         // Live mode puts the usual output back before it ends.
@@ -297,8 +378,8 @@ impl App {
         std::process::exit(0)
     }
 
-    /// The state for the web page.
-    pub fn json(&self) -> String {
+    /// The state for the web page, and what was measured after number `after`.
+    pub fn json(&self, after: Option<u64>) -> String {
         let (s, state) = self.now();
         let (state, note) = match &state {
             State::Off => ("off", ""),
@@ -307,11 +388,12 @@ impl App {
             State::On(t) => ("on", t.as_str()),
             State::Failed(t) => ("failed", t.as_str()),
         };
+        let numbers = after.map_or(String::new(), |n| format!(",{}", self.watch().json(n)));
         format!(
-            "{{\"app\":true,\"live\":{LIVE},\"shifts\":{},\"on\":{},\"state\":\"{state}\",\"note\":{},\"quality\":\"{}\",\"sounds\":\"{}\",\"keep\":{},\"delay\":\"{}\",\"lang\":\"{}\",\"strong\":{},\"login\":{}}}",
+            "{{\"app\":true,\"live\":{LIVE},\"shifts\":{},\"on\":{},\"state\":\"{state}\",\"note\":{},\"quality\":\"{}\",\"sounds\":\"{}\",\"keep\":{},\"delay\":\"{}\",\"lang\":\"{}\",\"strong\":{},\"login\":{}{numbers}}}",
             // Only the device on Linux can tell players how late the sound is.
             cfg!(target_os = "linux"), s.on, serve::json(note), s.quality, s.sounds, s.keep, s.late(), self.lang(),
-            strong::default_file().exists(), starts_at_login()
+            strong::default_file().exists(), self.starts_at_login()
         )
     }
 
@@ -340,16 +422,14 @@ impl App {
                     child = None;
                     failures += 1;
                     again = Instant::now() + Duration::from_secs(5);
-                    self.update(|i| {
-                        if !matches!(i.state, State::Failed(_)) {
-                            i.state = State::Failed("Live mode stopped.".into());
-                        }
-                    });
+                    if !matches!(self.lock().state, State::Failed(_)) {
+                        self.turn(State::Failed("Live mode stopped.".into()));
+                    }
                 }
             }
             if !wanted.on {
                 if self.lock().state != State::Off {
-                    self.update(|i| i.state = State::Off);
+                    self.turn(State::Off);
                 }
             } else if child.is_none() && failures < 5 && Instant::now() >= again {
                 // Tries a few times: at login the sound system may not be ready.
@@ -358,7 +438,7 @@ impl App {
                     Err(e) => {
                         failures += 1;
                         again = Instant::now() + Duration::from_secs(5);
-                        self.update(|i| i.state = State::Failed(e.to_string()));
+                        self.turn(State::Failed(e.to_string()));
                     }
                 }
             }
@@ -366,9 +446,9 @@ impl App {
     }
 
     fn start(self: &Arc<Self>, s: &Settings) -> Res<Child> {
-        self.update(|i| i.state = State::Starting);
+        self.turn(State::Starting);
         let mut c = Command::new(std::env::current_exe()?);
-        c.args(s.args());
+        c.args(s.args()).arg("--report");
         if cfg!(target_os = "linux") {
             c.stdin(Stdio::null());
         } else {
@@ -383,11 +463,13 @@ impl App {
             std::thread::spawn(move || {
                 for line in BufReader::new(from).lines().map_while(Result::ok) {
                     if let Some(why) = line.strip_prefix("mute-music: ") {
-                        app.update(|i| i.state = State::Failed(why.into()));
+                        app.turn(State::Failed(why.into()));
                     } else if line.starts_with("Delay ") {
-                        app.update(|i| i.state = State::On(line));
+                        app.turn(State::On(line));
                     } else if line.starts_with("Listening") || line.starts_with("Waiting") {
-                        app.update(|i| i.state = State::Waiting(line));
+                        app.turn(State::Waiting(line));
+                    } else if let Some(s) = Sample::read(&line) {
+                        app.watch().add(s);
                     }
                 }
             });
@@ -506,7 +588,7 @@ fn quiet(name: &str) -> Command {
 }
 
 /// Starts the app with the computer from now on, or no longer.
-pub fn start_at_login(on: bool) -> Res<()> {
+fn start_at_login(on: bool) -> Res<()> {
     #[cfg(windows)]
     {
         let run = format!("\"{}\" app --hidden", std::env::current_exe()?.display());

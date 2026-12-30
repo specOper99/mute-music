@@ -7,9 +7,11 @@ mod app;
 mod media;
 #[cfg(target_os = "macos")]
 mod objc;
+mod once;
 mod opts;
 mod pace;
 mod serve;
+mod stats;
 mod tray;
 
 use mute_music::{
