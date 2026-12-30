@@ -139,9 +139,9 @@ Press Ctrl+C to stop; then everything plays as before. Nothing is installed or
 left behind.
 
 The sound arrives a little late, because the model needs to hear a moment before
-it can judge it: 0.35 s on a fast desktop computer with Linux, up to about 1 s on slower ones. You can
-[choose](#how-late-the-sound-is). Calls and games are not a good fit: they cannot
-wait that long.
+it can judge it: about 0.35 s on a fast desktop computer with Linux, up to about
+1 s on slower ones. You can [choose](#how-late-the-sound-is). Calls and games are
+not a good fit: they cannot wait that long.
 
 * **Linux** (with PipeWire): a new output device called **No Music** appears and
   becomes the default. It announces the delay, so players that ask for it (Chrome
@@ -168,8 +168,8 @@ The app and the page let you choose under *Delay*; in a terminal, use `--delay`:
 
 | Choice | In a terminal | Meaning |
 |---|---|---|
-| *Automatic* | nothing, or `--delay auto` | as quick as this computer can without losing quality: 0.35 s on a fast desktop computer with Linux, up to about 1 s on slower ones. It takes many short steps, which is more work |
-| *Quickest* | `--delay 0.3` | 0.26 s there. A little more music stays, mostly in the first seconds of a sound |
+| *Automatic* | nothing, or `--delay auto` | as quick as this computer can without losing quality: about 0.35 s on a fast desktop computer with Linux, up to about 1 s on slower ones. It takes many short steps, which is more work |
+| *Quickest* | `--delay 0.3` | about 0.27 s there. A little more music stays, mostly in the first seconds of a sound |
 | *Half a second* | `--delay 0.5` | longer steps, so less work for a fast computer. Slow ones then use the small models only |
 | *1 second* | `--delay 1` | a little cleaner, on fast computers |
 | *2 seconds*, *4 seconds* | `--delay 2`, `--delay 4` | cleaner still: the models hear more of what follows. Slower computers also get time for the full models |
@@ -335,11 +335,11 @@ up to 600 MB of memory, about 300 MB with `--middle` and 170 MB with `--small`.
 
 Live mode measures the computer when it starts and picks the best models that
 fit the delay; if none fit, it makes the delay longer. On the processor above,
-the full models fit an automatic delay of 0.7 s with 8 threads and of about 1 s
+the full models fit an automatic delay of about 0.35 s with 8 threads and 0.5 s
 with 4. On slower computers live mode uses only the small models, three times
 (`--middle`) or once (`--small`). If the computer gets busy later, it switches to
-lighter models for a while. A step that is up to 0.1 s late is bridged; after a longer slowdown there can be one
-short gap.
+lighter models for a while. A step that is up to 0.1 s late is bridged; after a
+longer slowdown there can be one short gap.
 
 `mute-music bench` shows the numbers for your computer. While nothing plays,
 the model rests.
