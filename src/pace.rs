@@ -264,7 +264,8 @@ fn fit(engine: &Engine, cfg: &Config, want: Option<f32>, most: f32, known: Optio
     (p, cost)
 }
 
-/// Times `tries` steps of `n` samples of noise; the slowest one counts.
+/// Times `tries` steps of `n` samples of noise; the slowest one counts. Hiccups
+/// matter less for steps that take long, so those get fewer tries.
 fn measure(r: &mut Remover, n: usize, tries: usize) -> f32 {
     let mut s = 1u32;
     let noise: Vec<Frame> = (0..n)
@@ -275,13 +276,17 @@ fn measure(r: &mut Remover, n: usize, tries: usize) -> f32 {
         .collect();
     let mut out = vec![];
     r.step(&noise, &mut out);
-    let time = |_| {
+    let (start, mut slowest) = (Instant::now(), 0f32);
+    for _ in 0..tries {
         out.clear();
         let t = Instant::now();
         r.step(&noise, &mut out);
-        t.elapsed().as_secs_f32()
-    };
-    (0..tries).map(time).fold(0.0, f32::max)
+        slowest = slowest.max(t.elapsed().as_secs_f32());
+        if start.elapsed() > Duration::from_secs(1) {
+            break;
+        }
+    }
+    slowest
 }
 
 /// Switches to lighter settings while the computer is too busy, for example

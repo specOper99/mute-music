@@ -113,7 +113,7 @@ class Live:
             if self.p.poll() is not None:
                 break
             time.sleep(0.05)
-        raise SystemExit(f"live mode did not say '{start}'")
+        raise SystemExit(f"live mode did not say '{start}', only {self.lines}")
 
     def settle(self):
         """Waits until the cleaned sound has arrived."""
