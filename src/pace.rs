@@ -264,7 +264,8 @@ fn fit(engine: &Engine, cfg: &Config, want: Option<f32>, most: f32, known: Optio
     (p, cost)
 }
 
-/// Times `tries` steps of `n` samples of noise; the slowest one counts. Hiccups
+/// Times `tries` steps of `n` samples of noise with all networks at work; the slowest
+/// one counts. Hiccups
 /// matter less for steps that take long, so those get fewer tries.
 fn measure(r: &mut Remover, n: usize, tries: usize) -> f32 {
     let mut s = 1u32;
@@ -275,6 +276,7 @@ fn measure(r: &mut Remover, n: usize, tries: usize) -> f32 {
         })
         .collect();
     let mut out = vec![];
+    r.never_rest = true;
     r.step(&noise, &mut out);
     let (start, mut slowest) = (Instant::now(), 0f32);
     for _ in 0..tries {

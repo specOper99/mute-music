@@ -326,6 +326,9 @@ Share of the available time that live mode needs on one fast desktop processor
 | 4 | 58 % | 27 % | 9 % | 95 % | 70 % | 38 % | 9 % |
 | 8 | 37 % | 19 % | 6 % | 60 % | 44 % | 23 % | 6 % |
 
+This is with music and voices at once. Without music, or with music alone, *Default*
+needs about half of it, because most networks rest then.
+
 Files take about a quarter of their playing time with 8 threads. Live mode uses
 up to 530 MB of memory, about 260 MB with `--middle` and 150 MB with `--small`.
 
@@ -370,13 +373,20 @@ the light quality. `mute-music bench` tells you.
    `--more-sounds` uses the music branch of
    [TIGER-DnR](https://huggingface.co/JusperLee/TIGER-DnR) instead, which looks
    for the music and takes it out.
-3. **Check.** The two parts are added. The network from step 2 also listens to
+3. **Check.** The two parts are added. The network from step 2 has also listened to
    the original, and where it hears less than the sum, the sum is turned down, by
    4 dB at most (16 dB with `--middle`). `--more-sounds` and `--voices-only` skip this step.
 4. **Doubts.** Where less than 70 % of a sound is left, what remains is mostly
    music that the networks were not sure about, so it is turned down further.
    Sounds without music are not touched. `--more-sounds` skips this step.
 5. The pieces are joined with short crossfades.
+
+The check comes first, because it is often enough: while there is no music, or nothing
+else, the other networks would only add mistakes of their own, so they rest. They rest
+only if the full answer was the same the last time, and at least every four seconds
+all but the largest are asked again. On 60 recordings without music this took about
+half of the work, and speech came out 2 dB cleaner. `--more-sounds`, `--voices-only`
+and `--strong` do not rest.
 
 Listening live, the networks remember what they found out about the sound they have
 already heard, and only work on what is new and what will be played. That is why

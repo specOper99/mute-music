@@ -28,8 +28,8 @@ const EVEN: usize = 4 * voice::HOP;
 /// How far the last check may turn a sound down: by 4 dB. More was measured to
 /// silence other sounds for little gain.
 const CHECK: f32 = 0.63;
-/// The same with [`Size::Middle`], where one network alone looks for the voices and
-/// takes more music for one.
+/// The same with [`Size::Middle`] and right after a rest, where one network alone looks
+/// for the voices and takes more music for one.
 const STRICT: f32 = 0.15;
 
 /// Sound that kept less than this share of its level is turned down further, in
@@ -47,6 +47,18 @@ pub const AHEAD: [usize; 4] = [155 * HOP, 86 * HOP, 43 * HOP, 36 * HOP];
 /// Enough of the future (0.14 s) for short steps to be as good as long ones. With
 /// the 0.09 s of [`Config::live`], other sounds got a trace quieter.
 pub const NEAR: usize = 12 * HOP;
+
+/// Where the network for all sounds removes or leaves less than these shares of the
+/// power, there is probably no music, or nothing else. The other networks would only
+/// add mistakes of their own then, so they may rest.
+const NO_MUSIC: f32 = 0.001;
+const ONLY_MUSIC: f32 = 0.001;
+/// They rest only if that network's answer was right the last time all were asked:
+/// the joint one differed by less than this share of the power. It can take a
+/// sound for music, or miss quiet music, and be sure of it.
+const SAME: f32 = 0.001;
+/// So long that answer counts (4 s); then all are asked again.
+const REST: usize = 4 * RATE;
 
 /// Seconds to wait for the graphics chip when nobody is listening.
 const PATIENT: f32 = 20.0;
@@ -222,11 +234,19 @@ pub struct Remover {
     /// What the networks know from the step before: the full voice network, the
     /// small one, and the one for sounds without the voices and with them.
     known: [voice::Memory; 4],
-    /// Samples since the networks last worked, not counting silence; more than
-    /// any window at first.
-    later: usize,
+    /// Samples since each of them last worked, not counting silence; more than any
+    /// window at first.
+    later: [usize; 4],
+    /// Samples for which the other networks may still rest.
+    rest_left: usize,
+    /// Ask all networks at every step, to find out how long that takes.
+    pub never_rest: bool,
+    /// Steps in which only one network was asked, and all steps.
+    pub rested: [usize; 2],
     voices_new: Vec<Frame>,
     voices_two: Vec<Frame>,
+    /// What the network for all sounds makes of everything.
+    sounds: Vec<Frame>,
     /// The voices in the window; silent where they are not known.
     voices: Vec<Frame>,
     rest: Vec<Frame>,
@@ -259,9 +279,13 @@ impl Remover {
             work: Work::default(),
             voice_work: voice::Work::default(),
             known: Default::default(),
-            later: usize::MAX / 2,
+            later: [usize::MAX / 2; 4],
+            rest_left: 0,
+            never_rest: false,
+            rested: [0; 2],
             voices_new: vec![],
             voices_two: vec![],
+            sounds: vec![],
             voices: vec![[0.0; 2]; cfg.window],
             rest: vec![],
             hist: vec![[0.0; 2]; cfg.window],
@@ -291,7 +315,7 @@ impl Remover {
         for (h, x) in self.hist[w - n..].iter_mut().zip(input) {
             *h = x.map(|v| if v.is_finite() { v.clamp(-8.0, 8.0) } else { 0.0 });
         }
-        self.later = (self.later + n).min(usize::MAX / 2);
+        self.later = self.later.map(|l| (l + n).min(usize::MAX / 2));
         let end = w - self.cfg.lookahead;
         let start = end - self.cfg.fade - n;
         let quiet = self.hist.iter().all(|f| f[0].abs() < SILENCE && f[1].abs() < SILENCE);
@@ -300,17 +324,16 @@ impl Remover {
                 // The networks listen to silence once. All silence is the same, so
                 // they still know it when the sound comes back, however late, and
                 // that step does not take longer than others.
-                if self.later > w {
+                if self.later.iter().any(|l| *l > n) {
                     self.clean(start, end);
                 }
-                self.later = 0;
+                self.later = [0; 4];
             }
             self.buf.clear();
             self.buf.extend_from_slice(&self.hist[start..end]);
             self.earlier.clear();
         } else {
             self.clean(start, end);
-            self.later = 0;
         }
         let fade = self.cfg.fade;
         for (i, (b, t)) in self.buf.iter_mut().zip(&self.tail).enumerate() {
@@ -333,8 +356,43 @@ impl Remover {
     fn clean(&mut self, start: usize, end: usize) {
         // The small network that keeps all sounds needs no help with the voices.
         let alone = !self.cfg.finds_music() && !self.cfg.voices_only && self.cfg.size == Size::Small;
+        let check = !alone && !self.cfg.voices_only && !self.cfg.finds_music();
+        self.rested[1] += 1;
+        let mut look = false;
+        if check {
+            // Asked about everything at once, this network makes other mistakes than
+            // about the rest without the voices, so it also catches music that passed
+            // as a voice.
+            let from = self.context(start);
+            let (x, first) = (&self.hist[from..], (start - from).saturating_sub(N / 2));
+            let sounds = self.nets.sounds.get_or_init(Voice::sounds);
+            let (n, was_asked) = (end - self.cfg.fade - start, self.later[3] < self.cfg.window);
+            sounds.extract(&self.pool, &mut self.voice_work, Some((&mut self.known[3], self.later[3])), x, first, &mut self.sounds);
+            self.later[3] = 0;
+            let mut power = [0.0f32; 3];
+            for (x, s) in x[start - from..].iter().zip(&self.sounds[start - from..]) {
+                for c in 0..2 {
+                    let all = [x[c], x[c] - s[c], s[c]];
+                    power = std::array::from_fn(|i| power[i] + all[i] * all[i]);
+                }
+            }
+            let [all, music, rest] = power;
+            let calm = all > 0.0 && (music < NO_MUSIC * all || rest < ONLY_MUSIC * all);
+            if calm && self.rest_left > 0 && !self.never_rest {
+                self.rest_left = self.rest_left.saturating_sub(n);
+                self.rested[0] += 1;
+                std::mem::swap(&mut self.voices_new, &mut self.sounds);
+                self.voices[start..].copy_from_slice(&self.voices_new[start - from..]);
+                self.doubt(start - from, from);
+                self.finish(start, end, start - from);
+                return;
+            }
+            // After a rest the networks have more to work out. If nothing seems to have
+            // changed, the largest one is not needed to find out whether that is so.
+            look = calm && was_asked && self.later[1] > n && !self.cfg.strong;
+        }
         if !self.cfg.remove_singing && !alone {
-            self.find_voices(start);
+            self.find_voices(start, look);
         }
         if self.cfg.voices_only {
             self.voices_new.clear();
@@ -355,18 +413,27 @@ impl Remover {
         self.rest.clear();
         self.rest.extend(x.iter().zip(voices).map(|(x, v)| [x[0] - v[0], x[1] - v[1]]));
         let sounds = self.nets.sounds.get_or_init(Voice::sounds);
-        let (later, first) = (self.later, (start - from).saturating_sub(N / 2));
-        let [.., rest, all] = &mut self.known;
-        sounds.extract(&self.pool, &mut self.voice_work, Some((rest, later)), &self.rest, first, &mut self.voices_new);
+        let first = (start - from).saturating_sub(N / 2);
+        sounds.extract(&self.pool, &mut self.voice_work, Some((&mut self.known[2], self.later[2])), &self.rest, first, &mut self.voices_new);
+        self.later[2] = 0;
         for (s, v) in self.voices_new.iter_mut().zip(voices) {
             *s = [s[0] + v[0], s[1] + v[1]];
         }
-        if !alone {
-            // Asked about everything at once, the same network makes other
-            // mistakes, so it also catches music that passed as a voice. It may
-            // take a voice or another sound for music too, hence the limit.
-            sounds.extract(&self.pool, &mut self.voice_work, Some((all, later)), x, first, &mut self.voices_two);
+        if check {
+            // It may take a voice or another sound for music too, hence the limit.
+            std::mem::swap(&mut self.voices_two, &mut self.sounds);
             self.agree(start - from, if self.cfg.size == Size::Middle { STRICT } else { CHECK });
+            let mut power = [0.0f32; 2];
+            for ((x, a), b) in self.hist[start..].iter().zip(&self.voices_new[start - from..]).zip(&self.voices_two[start - from..]) {
+                for c in 0..2 {
+                    power = [power[0] + x[c] * x[c], power[1] + (a[c] - b[c]).powi(2)];
+                }
+            }
+            self.rest_left = if power[1] < SAME * power[0] && !self.cfg.strong { REST } else { 0 };
+            if look && self.cfg.size == Size::Full {
+                // Only now, as the strict limit would hide that the answers differ.
+                self.agree(start - from, STRICT / CHECK);
+            }
         }
         self.doubt(start - from, from);
         self.finish(start, end, start - from);
@@ -401,7 +468,8 @@ impl Remover {
 
     /// Updates `voices` from `start` on. This network needs less of the past
     /// than the other one, so it gets a shorter window.
-    fn find_voices(&mut self, start: usize) {
+    /// Leaves the largest network out if this is only a `look`.
+    fn find_voices(&mut self, start: usize, look: bool) {
         let w = self.cfg.window;
         if self.cfg.strong {
             let from = w - strong::WINDOW;
@@ -431,15 +499,17 @@ impl Remover {
         let from = self.context(start);
         let x = &self.hist[from..];
         let from = start.max(from) - from;
-        let (later, first) = (self.later, from.saturating_sub(N / 2));
-        let [full, small, ..] = &mut self.known;
-        if self.cfg.size != Size::Full {
-            self.nets.voice(Size::Small).extract(&self.pool, &mut self.voice_work, Some((small, later)), x, first, &mut self.voices_new);
+        let first = from.saturating_sub(N / 2);
+        let ([full, small, ..], [full_later, small_later, ..]) = (&mut self.known, &mut self.later);
+        if self.cfg.size != Size::Full || look {
+            self.nets.voice(Size::Small).extract(&self.pool, &mut self.voice_work, Some((small, *small_later)), x, first, &mut self.voices_new);
         } else {
-            self.nets.voice(Size::Full).extract(&self.pool, &mut self.voice_work, Some((full, later)), x, first, &mut self.voices_new);
-            self.nets.voice(Size::Small).extract(&self.pool, &mut self.voice_work, Some((small, later)), x, first, &mut self.voices_two);
+            self.nets.voice(Size::Full).extract(&self.pool, &mut self.voice_work, Some((full, *full_later)), x, first, &mut self.voices_new);
+            self.nets.voice(Size::Small).extract(&self.pool, &mut self.voice_work, Some((small, *small_later)), x, first, &mut self.voices_two);
+            *full_later = 0;
             self.agree(from, 0.0);
         }
+        self.later[1] = 0;
         let new = &self.voices_new[from..];
         self.voices[w - new.len()..].copy_from_slice(new);
     }
@@ -681,7 +751,7 @@ mod tests {
             if long > 0 {
                 x.chunks(step).for_each(|x| r.step(x, out));
                 (0..r.cfg.window / step + 2).for_each(|_| r.step(&vec![[0.0; 2]; step], out));
-                assert_eq!(r.later, 0);
+                assert_eq!(r.later, [0; 4]);
                 out.clear();
             }
             x.chunks(step).for_each(|x| r.step(x, out));
@@ -689,6 +759,33 @@ mod tests {
         let all: f32 = x.iter().map(|x| x[0] * x[0]).sum();
         let apart: f32 = out[0].iter().zip(&out[1]).map(|(a, b)| (a[0] - b[0]).powi(2)).sum();
         assert!(apart < 1e-6 * all, "{apart} of {all}");
+    }
+
+    #[test]
+    fn networks_rest_only_while_one_is_enough() {
+        // Nothing of either may stay.
+        let hiss = noise(4 * RATE);
+        let chords: Vec<Frame> = (0..4 * RATE)
+            .map(|i| {
+                let t = i as f32 / RATE as f32;
+                let root = [220.0, 174.6, 261.6][(t * 2.0) as usize % 3];
+                [[1.0, 1.26, 1.5, 2.0].iter().map(|k| (t * root * k * std::f32::consts::TAU).sin()).sum::<f32>() * 0.05 * (1.0 - (t * 2.0).fract()); 2]
+            })
+            .collect();
+        for x in [hiss, chords] {
+            let (mut out, mut asked) = ([vec![], vec![]], [[0; 2]; 2]);
+            for (never, (out, asked)) in out.iter_mut().zip(&mut asked).enumerate() {
+                let mut r = remover(Config { size: Size::Middle, lookahead: NEAR, ..Config::live() });
+                r.never_rest = never > 0;
+                x.chunks_exact(24 * HOP).for_each(|x| r.step(x, out));
+                *asked = r.rested;
+            }
+            let power = |y: &[Frame]| y.iter().map(|y| y[0] * y[0]).sum::<f32>();
+            let apart: Vec<Frame> = out[0].iter().zip(&out[1]).map(|(a, b)| [a[0] - b[0]; 2]).collect();
+            assert!(asked[0][0] * 2 > asked[0][1], "they hardly rested: {asked:?}");
+            assert_eq!(asked[1][0], 0);
+            assert!(power(&apart) < 1e-4 * power(&x), "{} of {}", power(&apart), power(&x));
+        }
     }
 
     #[test]
