@@ -81,14 +81,17 @@ impl Work {
             // There is time to hear more of what follows, which improves quality.
             cfg.lookahead = Config::files().lookahead;
         }
-        let (cfg, plan, cost) = tune(&engine, cfg, o.delay, o.fixed);
+        let (cfg, plan, cost) = tune(&engine, cfg, o.delay, o.fixed, true);
         if o.cfg.strong && !cfg.strong {
             eprintln!("The graphics chip is too slow or too busy for the strong model at this delay; using the usual voice models.");
         }
         if cost > 1.8 {
             eprintln!("Warning: this computer is probably too slow for live use ({cost:.1} s per step).");
         }
-        Ok(Work { remover: engine.remover(cfg), cfg, plan, cost, report: o.report })
+        let mut remover = engine.remover(cfg);
+        // The first step takes much longer than the others.
+        remover.step(&vec![[0.0; 2]; plan.step], &mut vec![]);
+        Ok(Work { remover, cfg, plan, cost, report: o.report })
     }
 
     /// How late the sound is. The app waits for this line.
@@ -102,9 +105,11 @@ impl Work {
     /// Cleans what `feed` brings until live mode ends. `send` passes sound on to
     /// the speakers. If the picture is shifted, the delay must stay the same, and
     /// what is late is dropped.
-    fn run(mut self, feed: &Feed, picture: bool, mut send: impl FnMut(Vec<Frame>) -> Res<()>) -> Res<()> {
+    /// With each piece it gets what to play if the next one is late.
+    fn run(mut self, feed: &Feed, picture: bool, mut send: impl FnMut(Vec<Frame>, Vec<Frame>) -> Res<()>) -> Res<()> {
         let (p, r) = (self.plan, &mut self.remover);
-        let mut ledger = Ledger::default();
+        // How far that reaches.
+        let mut more = 0;
         let mut late = 0u32;
         let mut load = Load::new(self.cfg);
         let mut meter = self.report.then(|| Meter::new(r.cfg.delay()));
@@ -129,25 +134,41 @@ impl Work {
             r.step(&input, &mut out);
             let spent = took.elapsed().as_secs_f32();
             load.after_step(&mut r.cfg, spent / secs(n));
-            let now = feed.input.lock().unwrap().total;
-            if ledger.sent == 0 {
+            let mut next = r.spare();
+            // The next step brings at least this much.
+            next.truncate(p.step);
+            let mut q = feed.input.lock().unwrap();
+            let now = q.total;
+            if q.ledger.sent == 0 {
                 // Some of the buffer time has already passed; wait out the rest.
-                ledger.sent = (p.buffer as u64).max(now);
-                send(vec![[0.0; 2]; (ledger.sent - now) as usize])?;
+                let wait = (p.buffer as u64).saturating_sub(now);
+                // The picture is shifted by exactly the delay that was announced.
+                q.ledger.sent = if picture { p.buffer as u64 } else { now + wait };
+                send(vec![[0.0; 2]; wait as usize], vec![])?;
             }
             if let Some(m) = &mut meter {
-                m.step(&input, &out, spent, ledger.sent, now, picture);
+                m.step(&input, &out, spent, (q.ledger.sent - q.spare.used as u64, more), now, picture);
                 if let Some(line) = m.line(&r.cfg, load.is_light(&r.cfg)) {
                     // If the app is gone, live mode is about to end properly.
                     let _ = writeln!(std::io::stdout(), "{line}");
                 }
             }
-            let skip = ledger.send(out.len() as u64, now);
-            if skip > 0 && picture {
-                late += 1;
-                out.drain(..skip as usize);
+            more = next.len() as u64;
+            if picture {
+                // Whoever brings sound also sends the spare; it must not come in between.
+                q.spare.renew(&mut out, std::mem::take(&mut next));
+                let skip = q.ledger.send(out.len() as u64, now);
+                if skip > 0 {
+                    late += 1;
+                    out.drain(..skip as usize);
+                }
+                send(out, next)?;
+                drop(q);
+            } else {
+                q.ledger.send(out.len() as u64, now);
+                drop(q);
+                send(out, next)?;
             }
-            send(out)?;
             if late > 0 && Instant::now() > next_note {
                 eprintln!("The computer was too busy {late} time(s); try a longer --delay.");
                 (late, next_note) = (0, Instant::now() + Duration::from_secs(30));
@@ -163,6 +184,43 @@ struct Input {
     total: u64,
     /// Why no more will come.
     ended: Option<String>,
+    ledger: Ledger,
+    /// Only used if the picture is shifted. The others have a [`sound::Queue`].
+    spare: Spare,
+}
+
+/// What the networks already think of the sound that comes next. If the next step is
+/// late, this is played; it is a little worse, but much better than a gap.
+#[derive(Default)]
+struct Spare {
+    frames: Vec<Frame>,
+    used: usize,
+}
+
+/// Samples over which the real answer takes over from the spare one (5 ms).
+const JOIN: usize = 220;
+
+impl Spare {
+    /// At most `n` more samples.
+    fn take(&mut self, n: usize) -> &[Frame] {
+        let from = self.used;
+        self.used = self.frames.len().min(from + n);
+        &self.frames[from..self.used]
+    }
+
+    /// Leaves in `new` what was not played yet. `next` is for the step after it.
+    fn renew(&mut self, new: &mut Vec<Frame>, next: Vec<Frame>) {
+        if self.used > 0 {
+            new.drain(..self.used.min(new.len()));
+            let rest = &self.frames[self.used..];
+            let n = JOIN.min(rest.len());
+            for (i, (x, old)) in new.iter_mut().zip(&rest[..n]).enumerate() {
+                let g = (i as f32 + 0.5) / n as f32;
+                *x = std::array::from_fn(|c| x[c] * g + old[c] * (1.0 - g));
+            }
+        }
+        (self.frames, self.used) = (next, 0);
+    }
 }
 
 /// What was captured and is still to be cleaned.
@@ -179,6 +237,21 @@ impl Feed {
         add(&mut q.frames);
         q.total += (q.frames.len() - before) as u64;
         self.more.notify_one();
+    }
+
+    /// If the speakers have less than `least` samples left, there may be a spare for
+    /// them.
+    #[cfg(any(test, target_os = "linux"))]
+    fn bridge(&self, least: u64, send: impl FnOnce(Vec<Frame>)) {
+        let q = &mut *self.input.lock().unwrap();
+        let short = (q.total + least).saturating_sub(q.ledger.sent);
+        if q.ledger.sent > 0 && short > 0 {
+            let x = q.spare.take(short as usize).to_vec();
+            q.ledger.sent += x.len() as u64;
+            if !x.is_empty() {
+                send(x);
+            }
+        }
     }
 
     fn end(&self, why: impl Into<String>) {
@@ -216,5 +289,39 @@ mod tests {
         assert_eq!(l.send(500, 900), 0);
         assert_eq!(l.send(500, 1700), 200);
         assert_eq!(l.send(500, 9000), 500);
+    }
+
+    #[test]
+    fn a_spare_fills_in_and_nothing_is_played_twice() {
+        let feed = Feed::default();
+        let count = |from: usize, n: usize| (from..from + n).map(|i| [i as f32; 2]).collect::<Vec<_>>();
+        let mut heard = count(0, 1000);
+        {
+            let mut q = feed.input.lock().unwrap();
+            q.ledger.sent = 1000;
+            q.spare.renew(&mut vec![], count(1000, 700));
+        }
+        for total in [300, 600, 900, 1100, 1300] {
+            feed.push(|x| x.resize(x.len() + total - feed_total(x), [0.0; 2]));
+            feed.bridge(200, |x| heard.extend(x));
+        }
+        assert_eq!(heard, count(0, 1500));
+        // The step that was late, and one that is not.
+        let mut q = feed.input.lock().unwrap();
+        let mut new = count(1000, 2000);
+        q.spare.renew(&mut new, count(3000, 700));
+        new.iter_mut().for_each(|x| *x = x.map(f32::round));
+        assert_eq!(new, count(1500, 1500));
+        let mut new = count(3000, 900);
+        q.spare.renew(&mut new, vec![]);
+        assert_eq!(new, count(3000, 900));
+        // Used up.
+        q.spare.renew(&mut vec![], count(0, 30));
+        assert_eq!((q.spare.take(50).len(), q.spare.take(50).len()), (30, 0));
+    }
+
+    /// Nothing takes sound out in that test, so all that came is still there.
+    fn feed_total(x: &[Frame]) -> usize {
+        x.len()
     }
 }

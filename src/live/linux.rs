@@ -19,6 +19,9 @@ use std::time::{Duration, Instant};
 const NAME: &str = "mute-music";
 const TITLE: &str = "No Music";
 
+/// With less sound than this left (25 ms), the speakers get the spare one.
+const LOW: u64 = 1100;
+
 extern "C" {
     fn prctl(op: i32, a: usize, b: usize, c: usize, d: usize) -> i32;
 }
@@ -147,7 +150,7 @@ pub fn run(o: &Opts) -> Res<()> {
     }
     let work = Work::prepare(o)?;
     stop_on_signals();
-    let raw = ["--raw", "--rate", "44100", "--channels", "2", "--format", "f32", "--latency", "20ms"];
+    let raw = ["--raw", "--rate", "44100", "--channels", "2", "--format", "f32", "--latency", "10ms"];
     let mut kids = Children(vec![]);
     let mut player = spawn(
         Command::new("pw-cat")
@@ -199,7 +202,8 @@ pub fn run(o: &Opts) -> Res<()> {
     }
 
     let feed = Arc::new(Feed::default());
-    let into = feed.clone();
+    let (tx, rx) = mpsc::channel::<Vec<Frame>>();
+    let (into, spare) = (feed.clone(), tx.clone());
     std::thread::spawn(move || {
         let mut buf = vec![0u8; 8 * 512];
         let mut have = 0;
@@ -211,11 +215,11 @@ pub fn run(o: &Opts) -> Res<()> {
             have += n;
             let whole = have / 8 * 8;
             into.push(|frames| to_frames(&buf[..whole], frames));
+            into.bridge(LOW, |x| _ = spare.send(x));
             buf.copy_within(whole..have, 0);
             have -= whole;
         }
     });
-    let (tx, rx) = mpsc::channel::<Vec<Frame>>();
     let writer = std::thread::spawn(move || {
         let mut b = vec![];
         for frames in rx {
@@ -227,7 +231,7 @@ pub fn run(o: &Opts) -> Res<()> {
         }
     });
 
-    work.run(&feed, true, |out| {
+    work.run(&feed, true, |out, _| {
         if writer.is_finished() || tx.send(out).is_err() {
             return Err("the connection to the speakers was closed".into());
         }

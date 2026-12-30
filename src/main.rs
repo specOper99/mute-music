@@ -167,7 +167,7 @@ fn clean_one(engine: &Engine, o: &Opts, src: &Path) -> Res<()> {
 fn bench(o: &Opts) -> Res<()> {
     if o.cfg.strong {
         let cfg = Config { strong: true, voices_only: true, ..Config::live() };
-        let (cfg, p, cost) = pace::tune(&Engine::open(o)?, cfg, o.delay, false);
+        let (cfg, p, cost) = pace::tune(&Engine::open(o)?, cfg, o.delay, false, false);
         let seconds = |n: usize| n as f32 / RATE as f32;
         println!("{}: {:.0} ms for every {:.0} ms of sound at a delay of {:.2} s.", if cfg.strong { "Strong model" } else { "Too slow for the strong model; others" }, cost * 1e3, seconds(p.step) * 1e3, seconds(p.delay));
         return Ok(());
@@ -190,7 +190,7 @@ fn bench(o: &Opts) -> Res<()> {
         };
         let live = |c: Config| {
             // The steps live mode takes when it is free to choose.
-            let step = c.good_steps(true).get(1).copied().unwrap_or(RATE / 2);
+            let step = c.good_steps().get(1).copied().unwrap_or(RATE / 2);
             [Size::Full, Size::Middle, Size::Small].map(|size| time(Config { size, ..c }, step) / step as f32 * RATE as f32 * 100.0)
         };
         let [a, m, b] = live(Config::live());

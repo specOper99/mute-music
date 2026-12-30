@@ -25,12 +25,15 @@ pub enum Size {
 const PARTS: usize = 4;
 const LEVELS: usize = 5;
 /// The first so many sizes of the picture are filtered in squares.
-const SQUARES: usize = 4;
+const SQUARES: usize = 5;
 /// Most frequencies that one core works on at a time.
 const PART: usize = 32;
 /// A frame of the spectrum is transformed as a few pieces of this length.
 const SHORT: usize = 512;
 pub const HOP: usize = 1024;
+/// A network remembers only if it moves on by a multiple of this (93 ms). For other
+/// steps it would have to keep far more of its largest pictures.
+pub const EVEN: usize = 4 * HOP;
 /// The number of frames must be a multiple of this.
 pub const GRAIN: usize = 1 << LEVELS;
 
@@ -237,7 +240,8 @@ fn mix_both([a, b]: &[Mix; 2], pool: &Pool, frames: usize, from: usize, y: &[f32
 }
 
 /// A 3 x 3 filter. Squares are up to four times faster, but need four times the
-/// memory, so the smallest pictures, with their many channels, do without.
+/// memory, so the smallest picture, with the most channels, does
+/// without.
 enum Conv {
     Squares(Squares),
     Plain(Filter),
@@ -354,52 +358,157 @@ pub struct Work {
     edge: Vec<f32>,
 }
 
-/// What a network found out about the sound it was last asked about. If it is
-/// asked again a moment later, most of that sound is still the same.
+/// The last frames of the picture at one size.
+#[derive(Default)]
+struct Picture {
+    /// Frame `t` is at `t`, going round.
+    frames: Vec<f32>,
+    /// Which frames are here, and how many fit.
+    from: isize,
+    to: isize,
+    room: isize,
+    /// The end of the sound they were made from, or of the part of it that is
+    /// still the same.
+    heard: isize,
+}
+
+/// What a network found out about the sound so far. If it is asked again a moment
+/// later, most of that sound is still the same.
+///
+/// Smaller pictures have longer frames, and a step can be shorter than those. So
+/// there is one picture for each way the frames can fall on the sound. As nothing
+/// is forgotten, a network knows of sound that is long out of its sight.
 #[derive(Default)]
 pub struct Memory {
     sound: Vec<Frame>,
-    /// The picture at each size on the way down. Frame `t` is at `t + first`,
-    /// going round.
-    down: [Vec<f32>; LEVELS],
-    first: [usize; LEVELS],
+    /// Where that sound begins, in frames of the largest picture.
+    at: isize,
+    /// The pictures on the way down, by size; the last ones are what goes into the
+    /// middle.
+    down: [Vec<Picture>; LEVELS + 1],
 }
 
-/// Which frames have to be worked out.
+/// How many frames near the end of what was heard are worked out again, at each size,
+/// because they did not know what follows. They hear up to [`NEAR`] frames of it,
+/// but the outer ones matter so little that the scores stay the same.
+const LATE: isize = 1;
+
+/// Where to start working at each size, in frames from the start of the sound.
+/// What a network remembers can be older than that, hence the signs.
+#[derive(Default)]
 struct Todo {
-    /// First frame of the result that is needed.
-    need: usize,
-    /// At each size on the way down, the first frame that is not known yet.
-    fresh: [usize; LEVELS],
+    /// The oldest frames there are.
+    oldest: [isize; LEVELS + 1],
+    /// On the way down: the first frame to look at, and the first to work out.
+    begin: [isize; LEVELS + 1],
+    fresh: [isize; LEVELS + 1],
+    /// On the way up: the first frame that is needed.
+    need: [isize; LEVELS + 1],
+    /// The first frame of the work space.
+    first: [isize; LEVELS + 1],
 }
 
 impl Memory {
-    /// Moves on to `x`, which begins `later` samples after the last sound. Returns
-    /// the first frames that have to be worked out again.
-    fn follow(&mut self, x: &[Frame], later: usize, long: usize) -> [usize; LEVELS] {
-        let mut fresh = [0; LEVELS];
-        if later.is_multiple_of(HOP) && later < x.len() && self.sound.len() == x.len() {
-            let same = self.sound[later..].iter().zip(x).take_while(|(a, b)| a == b).count();
-            let (moved, all) = (later / HOP, x.len() / HOP + 1);
-            // A frame hears half its length to both sides, and each filter looks
-            // at the next frame. At the start, where nothing came before, the
-            // earlier results are better than new ones: they knew what did.
-            let mut known = (same.saturating_sub(long / 2) / HOP).saturating_sub(NEAR);
-            for i in 0..LEVELS {
-                if !moved.is_multiple_of(1 << i) || known == 0 {
-                    break;
-                }
-                fresh[i] = known;
-                self.first[i] = (self.first[i] + (moved >> i)) % (all >> i);
-                known = (known / 2).saturating_sub(NEAR);
-            }
-        }
-        for (first, _) in self.first.iter_mut().zip(fresh).filter(|(_, f)| *f == 0) {
-            *first = 0;
+    /// Moves on to `x`, which begins `later` samples after the last sound.
+    fn follow(&mut self, x: &[Frame], later: usize) {
+        if later.is_multiple_of(EVEN) && later < x.len() && self.sound.len() == x.len() {
+            let same = later + self.sound[later..].iter().zip(x).take_while(|(a, b)| a == b).count();
+            let same = self.at * HOP as isize + same as isize;
+            self.at += (later / HOP) as isize;
+            self.down.iter_mut().flatten().for_each(|p| p.heard = p.heard.min(same));
+        } else {
+            self.forget();
         }
         self.sound.clear();
         self.sound.extend_from_slice(x);
-        fresh
+    }
+
+    fn forget(&mut self) {
+        // Far from zero, so that older frames have numbers too.
+        self.at = 1 << 20;
+        for (i, all) in self.down.iter_mut().enumerate() {
+            all.resize_with(1 << i, Picture::default);
+            all.iter_mut().for_each(|p| (p.from, p.to) = (0, 0));
+        }
+    }
+
+    /// The picture at size `i` that fits the sound, and the number of the frame
+    /// with which the sound begins.
+    fn picture(&mut self, i: usize) -> (&mut Picture, isize) {
+        (&mut self.down[i][self.at as usize % (1 << i)], self.at >> i)
+    }
+
+    /// `need` is the first frame of the result that is needed.
+    fn plan(&mut self, frames: isize, need: isize, long: usize) -> Todo {
+        let mut t = Todo::default();
+        let start = self.at * HOP as isize;
+        for i in 0..=LEVELS {
+            // The first frame that the picture before is enough for.
+            let least = if i == 0 { 0 } else { (t.oldest[i - 1] + 1) >> 1 };
+            let (p, first) = self.picture(i);
+            let mut known = (p.heard - start - long as isize / 2).div_euclid(HOP as isize) - LATE;
+            for size in 1..=i {
+                known = (known >> 1) - if size < LEVELS { LATE } else { 0 };
+            }
+            // Older ones will make room for new ones.
+            let from = (p.from - first).max((frames >> i) - p.room);
+            if p.to > p.from && known > from && known >= least {
+                let near = if i < LEVELS { NEAR as isize } else { 0 };
+                (t.oldest[i], t.fresh[i], t.begin[i]) = (from, known, (known - near).max(least).max(from));
+            } else if i > 0 && 1 << i <= EVEN / HOP && t.fresh[0] > 0 {
+                // Too long ago: the larger pictures go on, but not far enough back.
+                self.forget();
+                return self.plan(frames, need, long);
+            } else {
+                (t.oldest[i], t.fresh[i], t.begin[i]) = (least, least, least);
+                // Enough for what comes, and for the pictures that are still missing.
+                let more = [16, 12, 8, 8, 8, 6][i];
+                let room = if i < 2 { ((frames - need) >> i) + more } else { (frames >> i) + more };
+                (p.from, p.to) = (0, 0);
+                if p.room < room {
+                    (p.room, p.frames) = (room, vec![]);
+                }
+            }
+        }
+        t.need[0] = need;
+        for i in 0..=LEVELS {
+            if i > 0 {
+                t.need[i] = (t.need[i - 1] - NEAR as isize) >> 1;
+            }
+            if t.need[i] < t.oldest[i] {
+                if 1 << i <= EVEN / HOP && t.fresh[0] > 0 {
+                    // This step is much longer than those before.
+                    self.forget();
+                    return self.plan(frames, need, long);
+                }
+                t.need[i] = t.oldest[i];
+            }
+            let next = if i < LEVELS { 2 * t.begin[i + 1] } else { isize::MAX };
+            t.first[i] = t.begin[i].min(t.need[i] - NEAR as isize).min(next).max(t.oldest[i]);
+        }
+        t
+    }
+
+    /// Brings the frames before `fresh` into `x`, whose first frame is `first` and
+    /// which ends with the sound, and remembers the others.
+    fn swap(&mut self, pool: &Pool, i: usize, [first, fresh, end]: [isize; 3], row: usize, x: &mut [f32]) {
+        let heard = self.at * HOP as isize + self.sound.len() as isize;
+        let (p, begin) = self.picture(i);
+        let room = p.room;
+        p.frames.resize(room as usize * row, 0.0);
+        p.from = if p.to == p.from { begin + fresh } else { p.from }.max(begin + end - room);
+        (p.to, p.heard) = (begin + end, heard);
+        let (known, now) = (Shards::new(&mut p.frames), Shards::new(x));
+        pool.run((end - first) as usize, &|n| {
+            let t = first + n as isize;
+            if t >= fresh && t < end - room {
+                return;
+            }
+            // SAFETY: every task has its own frame: those that are read are among the
+            // last ones, too, so no two share a place.
+            let (known, now) = unsafe { (known.piece((begin + t).rem_euclid(room) as usize * row, row), now.piece(n * row, row)) };
+            if t < fresh { now.copy_from_slice(known) } else { known.copy_from_slice(now) }
+        });
     }
 }
 
@@ -451,88 +560,99 @@ impl Voice {
     }
 
     /// Runs the network in place on `spec`: `frames x bins x PARTS`.
-    fn net(&self, pool: &Pool, w: &mut Work, frames: usize, todo: &Todo, mut memory: Option<&mut Memory>) {
+    fn net(&self, pool: &Pool, w: &mut Work, frames: usize, todo: &Todo, memory: &mut Memory) {
         assert!(frames.is_multiple_of(GRAIN));
         let Work { x, y, z, spec, .. } = w;
-        let each = |f: &Filter, first: usize, from: &[f32], to: &mut [f32], relu: bool| {
-            let (a, b) = (self.bins * f.m, self.bins * f.n);
-            let to = Shards::new(to);
+        let near = NEAR as isize;
+        let (mut end, mut bins) = (frames as isize, self.bins);
+        // The largest picture that a block works on.
+        let c = self.first.n;
+        let from = todo.begin[0];
+        let to = Shards::new(sized(&mut x[0], (end - todo.first[0]) as usize * bins * c));
+        pool.run((end - from) as usize, &|n| {
+            let t = from as usize + n;
             // SAFETY: every task writes its own frame.
-            pool.run(frames - first, &|t| f.run(&from[(first + t) * a..][..a], f.m, self.bins, relu, unsafe { to.piece((first + t) * b, b) }));
-        };
-        // On the way up, the first frame that is needed at each size.
-        let mut need = [todo.need; LEVELS + 1];
-        for i in 0..LEVELS {
-            need[i + 1] = need[i].saturating_sub(NEAR) / 2;
-        }
-        let before = |i: usize| todo.fresh.get(i).map_or(0, |f: &usize| f.saturating_sub(NEAR));
-        let (mut t, mut bins) = (frames, self.bins);
-        sized(y, t * bins * self.first.n);
-        each(&self.first, before(0), spec, sized(&mut x[0], t * bins * self.first.n), true);
+            let to = unsafe { to.piece((from - todo.first[0]) as usize * bins * c + n * bins * c, bins * c) };
+            self.first.run(&spec[t * bins * PARTS..][..bins * PARTS], PARTS, bins, true, to);
+        });
         for (i, (block, f)) in self.down.iter().enumerate() {
             let c = f.m / 4;
+            let row = bins * c;
             let [from, to] = &mut x[i..i + 2] else { unreachable!() };
-            let from = &mut from[..t * bins * c];
-            block.run(pool, t, todo.fresh[i], from, y, z);
-            if let Some(m) = &mut memory {
-                let (row, first, fresh) = (bins * c, m.first[i], todo.fresh[i]);
-                m.down[i].resize(from.len(), 0.0);
-                let (known, now) = (Shards::new(&mut m.down[i]), Shards::new(&mut *from));
-                // What the next size and the way up will look at.
-                let least = (2 * before(i + 1)).min(need[i].saturating_sub(NEAR)).min(fresh);
-                pool.run(t - least, &|n| {
-                    let n = least + n;
-                    // SAFETY: every task has its own frame.
-                    let (known, now) = unsafe { (known.piece((n + first) % t * row, row), now.piece(n * row, row)) };
-                    if n < fresh { now.copy_from_slice(known) } else { known.copy_from_slice(now) }
-                });
-            }
-            (t, bins) = (t / 2, bins / 2);
-            let to = Shards::new(sized(to, t * bins * f.n));
-            let (first, parts) = (before(i + 1), bins.div_ceil(PART));
-            pool.run((t - first) * parts, &|task| {
-                let (t, b) = (first + task / parts, task % parts * PART);
+            let (first, begin, fresh) = (todo.first[i], todo.begin[i], todo.fresh[i]);
+            let from = &mut from[..(end - first) as usize * row];
+            let rows = (end - begin) as usize;
+            block.run(pool, rows, (fresh - begin) as usize, &mut from[(begin - first) as usize * row..], sized(y, rows * row), z);
+            memory.swap(pool, i, [first, fresh, end], row, from);
+            (end, bins) = (end / 2, bins / 2);
+            let next = todo.first[i + 1];
+            let to = Shards::new(sized(to, (end - next) as usize * bins * f.n));
+            let (begin, parts) = (todo.begin[i + 1], bins.div_ceil(PART));
+            pool.run((end - begin) as usize * parts, &|task| {
+                let (t, b) = (begin + (task / parts) as isize, task % parts * PART);
                 let n = PART.min(bins - b);
                 SCRATCH.with_borrow_mut(|s| {
                     // Two frames side by side make every 2 x 2 square one piece.
                     let s = sized(&mut s[0], 4 * n * c);
                     for d in 0..2 {
-                        let row = &from[((2 * t + d) * bins + b) * 2 * c..][..2 * n * c];
+                        let row = &from[((2 * t + d as isize - first) as usize * bins + b) * 2 * c..][..2 * n * c];
                         for (b, v) in row.chunks_exact(c).enumerate() {
                             s[(2 * b + d) * c..][..c].copy_from_slice(v);
                         }
                     }
                     // SAFETY: every task writes its own frame and bins.
-                    f.run(s, f.m, n, true, unsafe { to.piece((t * bins + b) * f.n, n * f.n) });
+                    f.run(s, f.m, n, true, unsafe { to.piece(((t - next) as usize * bins + b) * f.n, n * f.n) });
                 })
             });
         }
-        self.middle.run(pool, t, need[LEVELS], &mut x[LEVELS][..t * bins * self.middle.conv[0].channels()], y, z);
+        // What the blocks on the way up get: from the first frame that they look at.
+        let start = |i: usize| (todo.need[i] - near).max(todo.oldest[i]);
+        let row = bins * self.middle.conv[0].channels();
+        let first = todo.first[LEVELS];
+        let deep = &mut x[LEVELS][..(end - first) as usize * row];
+        memory.swap(pool, LEVELS, [first, todo.fresh[LEVELS], end], row, deep);
+        let (from, need) = (start(LEVELS), todo.need[LEVELS]);
+        let rows = (end - from) as usize;
+        self.middle.run(pool, rows, (need - from) as usize, &mut deep[(from - first) as usize * row..], sized(y, rows * row), z);
         for (i, (f, block)) in self.up.iter().enumerate() {
             let c = f.n / 4;
             let level = LEVELS - 1 - i;
             let [to, from] = &mut x[level..level + 2] else { unreachable!() };
-            let all = Shards::new(&mut to[..4 * t * bins * c]);
-            let (first, parts) = (need[level + 1], bins.div_ceil(PART));
-            pool.run((t - first) * parts, &|task| {
-                let (t, b) = (first + task / parts, task % parts * PART);
+            let (first, need, before) = (todo.first[level], todo.need[level + 1], todo.first[level + 1]);
+            let all = Shards::new(&mut to[..(2 * end - first) as usize * 2 * bins * c]);
+            let parts = bins.div_ceil(PART);
+            pool.run((end - need) as usize * parts, &|task| {
+                let (t, b) = (need + (task / parts) as isize, task % parts * PART);
                 let n = PART.min(bins - b);
                 SCRATCH.with_borrow_mut(|s| {
                     let s = sized(&mut s[0], n * f.n);
-                    f.run(&from[(t * bins + b) * f.m..][..n * f.m], f.m, n, true, s);
-                    for d in 0..2 {
-                        // SAFETY: every task changes its own two frames and bins.
-                        let o = unsafe { all.piece(((2 * t + d) * bins + b) * 2 * c, 2 * n * c) };
+                    f.run(&from[((t - before) as usize * bins + b) * f.m..][..n * f.m], f.m, n, true, s);
+                    // The oldest frame can be half of a pair. It gets what the next one gets.
+                    let from = if t == need { start(level).min(2 * t) } else { 2 * t };
+                    for at in from.max(first)..2 * t + 2 {
+                        let d = (at - 2 * t).max(0) as usize;
+                        // SAFETY: every task changes its own frames and bins.
+                        let o = unsafe { all.piece(((at - first) as usize * bins + b) * 2 * c, 2 * n * c) };
                         for (o, v) in o.chunks_exact_mut(2 * c).zip(s.chunks_exact(4 * c)) {
                             o.iter_mut().zip(&v[2 * d * c..]).for_each(|(o, v)| *o *= v);
                         }
                     }
                 })
             });
-            (t, bins) = (2 * t, 2 * bins);
-            block.run(pool, t, need[level], &mut to[..t * bins * c], y, z);
+            (end, bins) = (2 * end, 2 * bins);
+            let (row, from) = (bins * c, start(level));
+            let rows = (end - from) as usize;
+            let to = &mut to[(from - first) as usize * row..][..rows * row];
+            block.run(pool, rows, (todo.need[level] - from) as usize, to, sized(y, rows * row), z);
         }
-        each(&self.last, todo.need, &x[0][..t * bins * self.last.m], spec, false);
+        let (row, first, need) = (bins * self.last.m, todo.first[0], todo.need[0]);
+        let (from, to) = (&x[0], Shards::new(&mut spec[..]));
+        pool.run((end - need) as usize, &|n| {
+            let t = need + n as isize;
+            // SAFETY: every task writes its own frame.
+            let to = unsafe { to.piece(t as usize * bins * PARTS, bins * PARTS) };
+            self.last.run(&from[(t - first) as usize * row..][..row], self.last.m, bins, false, to);
+        });
     }
 
     /// Returns only the voices in `x`, whose length must be `HOP` times one
@@ -541,13 +661,13 @@ impl Voice {
     /// what is known already is not worked out again.
     pub fn extract(&self, pool: &Pool, w: &mut Work, memory: Option<(&mut Memory, usize)>, x: &[Frame], from: usize, out: &mut Vec<Frame>) {
         let frames = x.len() / HOP + 1;
-        let mut todo = Todo { need: from.saturating_sub(self.long / 2) / HOP, fresh: [0; LEVELS] };
-        let memory = memory.map(|(m, later)| {
-            todo.fresh = m.follow(x, later, self.long);
-            m
-        });
-        let (need, heard) = (todo.need, todo.need.min(todo.fresh[0].saturating_sub(NEAR)));
         assert!(x.len().is_multiple_of(HOP) && x.len() > self.long);
+        let need = from.saturating_sub(self.long / 2) / HOP;
+        let mut new = Memory::default();
+        let (memory, later) = memory.unwrap_or((&mut new, usize::MAX));
+        memory.follow(x, later);
+        let todo = memory.plan(frames as isize, need as isize, self.long);
+        let heard = need.min(todo.begin[0] as usize);
         let row = self.bins * PARTS;
         w.spec.resize(frames * row, 0.0);
         let top = if self.highs { self.long / 2 - self.bins } else { 0 };
@@ -661,7 +781,10 @@ mod tests {
             let v = (i * 7919 % 10007) as f32 / 10007.0 - 0.5;
             w.spec[(t * bins + f) * PARTS + p] = v * level / (1.0 + f as f32 / 32.0);
         }
-        v.net(&Pool::new(4), &mut w, frames, &Todo { need: 0, fresh: [0; LEVELS] }, None);
+        let mut m = Memory::default();
+        m.follow(&vec![[0.0; 2]; (frames - 1) * HOP], usize::MAX);
+        let todo = m.plan(frames as isize, 0, v.long);
+        v.net(&Pool::new(4), &mut w, frames, &todo, &mut m);
         let want = want.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap()));
         let (mut err, mut peak, mut n) = (0f32, 0f32, 0);
         for (i, want) in want.enumerate() {
@@ -716,12 +839,66 @@ mod tests {
         (0..n).map(|i| [s(i) + (i as f32 * 0.03).sin() * 0.05; 2]).collect()
     }
 
+    /// Any steps, look-ahead and changes of sound that was already heard.
+    #[test]
+    fn plans_fit_together() {
+        let mut s = 7u32;
+        let mut any = |n: usize| {
+            s = s.wrapping_mul(1664525).wrapping_add(1013904223);
+            (s >> 8) as usize % n
+        };
+        for _ in 0..3000 {
+            let frames = [64, 96, 160][any(3)];
+            let ahead = any(frames / 2);
+            let mut m = Memory::default();
+            m.forget();
+            for _ in 0..12 {
+                let step = 4 * (1 + any(((frames - ahead) / 4).saturating_sub(6).max(1)));
+                m.at += step as isize;
+                let need = frames.saturating_sub(ahead + step + 6);
+                let t = m.plan(frames as isize, need as isize, 6144);
+                let heard = (m.at + frames as isize - 1) * HOP as isize;
+                for i in 0..=LEVELS {
+                    let end = (frames >> i) as isize;
+                    let all = [t.oldest[i], t.first[i], t.begin[i], t.fresh[i], end - 1];
+                    assert!(all.is_sorted(), "{step} of {frames}, size {i}: {all:?}");
+                    assert!(t.first[i] <= t.need[i] && t.need[i] < end, "{step} of {frames}, {ahead} ahead, size {i}: {:?} {:?} {:?}", t.need, t.first, t.oldest);
+                    let (p, first) = m.picture(i);
+                    p.from = if p.to == p.from { first + t.fresh[i] } else { p.from }.max(first + end - p.room);
+                    (p.to, p.heard) = (first + end, heard);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn short_steps_forget_nothing() {
+        let (pool, n, v) = (Pool::new(4), 63 * HOP, Voice::new(Size::Small));
+        let x = talk(n + 320 * HOP);
+        let (mut m, mut later, mut best) = (Memory::default(), usize::MAX, [0.0f32; 3]);
+        let (mut w, mut y) = (Work::default(), vec![]);
+        for at in (0..=320 * HOP).step_by(4 * HOP) {
+            v.extract(&pool, &mut w, Some((&mut m, later)), &x[at..][..n], 54 * HOP, &mut y);
+            later = 4 * HOP;
+        }
+        let (mut all, mut few) = (vec![], vec![]);
+        v.extract(&pool, &mut Work::default(), None, &x[320 * HOP - 320 * HOP..], 374 * HOP, &mut all);
+        v.extract(&pool, &mut Work::default(), None, &x[320 * HOP..], 54 * HOP, &mut few);
+        for i in 54 * HOP..n {
+            let want = all[320 * HOP + i][0];
+            let d = [y[i][0] - want, few[i][0] - want, want];
+            best = std::array::from_fn(|k| best[k] + d[k] * d[k]);
+        }
+        println!("{best:?}");
+        assert!(best[0] < 0.1 * best[1]);
+    }
+
     #[test]
     fn remembering_is_as_good_as_starting_again() {
         let (pool, n, v) = (Pool::new(4), 63 * HOP, Voice::new(Size::Small));
         let x = talk(n + 300 * HOP);
-        // Steps that fit all sizes, some sizes, one, none; and a jump.
-        for steps in [[16; 5], [20; 5], [6; 5], [9; 5], [16, 16, 70, 16, 16]] {
+        // Steps that fit more or fewer sizes, or none; and a jump.
+        for steps in [[16; 5], [20; 5], [4; 5], [9; 5], [4, 12, 8, 16, 4], [16, 16, 70, 16, 16], [4, 24, 4, 36, 4], [48, 4, 60, 4, 4]] {
             let (mut w, mut m, mut at, mut later) = (Work::default(), Memory::default(), 64 * HOP, usize::MAX);
             let (mut a, mut b, mut c) = (vec![], vec![], vec![]);
             let (mut remembered, mut again, mut all) = (0.0, 0.0, 0.0);

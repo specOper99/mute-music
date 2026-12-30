@@ -103,7 +103,7 @@ const AR = {
   "Light": "خفيفة", "for slower computers": "للأجهزة الأبطأ", "Normal": "عادية", "picks what fits": "تختار ما يناسب جهازك", "Middle": "متوسطة", "Strong": "قوية", "clearest voices": "أوضح الأصوات البشرية", "needs an extra file": "تحتاج ملفًا إضافيًا",
   "Voices and sounds": "الأصوات كلها", "the usual choice": "الاختيار المعتاد", "Voices only": "البشرية فقط", "least music": "أقل موسيقى", "More sounds": "أصوات أكثر", "lets more music through": "تتسرب موسيقى أكثر", "No singing": "بلا غناء", "speech and sounds": "كلام وسائر الأصوات",
   "Strong keeps voices only.": "الجودة القوية تبقي الأصوات البشرية وحدها.",
-  "Automatic": "تلقائي", "quick and clean": "سريع ونقي", "Half a second": "نصف ثانية", "quickest, more music": "الأسرع، مع موسيقى أكثر", "1 second": "ثانية واحدة", "a little cleaner": "أنقى قليلًا", "2 seconds": "ثانيتان", "cleaner": "أنقى", "4 seconds": "أربع ثوانٍ", "cleanest": "الأنقى",
+  "Automatic": "تلقائي", "quick and clean": "سريع ونقي", "Quickest": "الأسرع", "a little more music": "موسيقى أكثر قليلًا", "less work": "عمل أقل للجهاز", "Half a second": "نصف ثانية", "1 second": "ثانية واحدة", "a little cleaner": "أنقى قليلًا", "2 seconds": "ثانيتان", "cleaner": "أنقى", "4 seconds": "أربع ثوانٍ", "cleanest": "الأنقى",
   "More options: delay, music left in": "خيارات أخرى: التأخير، وما يبقى من الموسيقى", "More options: music left in": "خيارات أخرى: ما يبقى من الموسيقى",
   "Start with the computer": "التشغيل مع بدء الحاسوب", "Closing this window does not stop the app. It stays in the taskbar.": "إغلاق هذه النافذة لا يوقف التطبيق، فهو يبقى في شريط المهام.",
   "Quit the app": "إنهاء التطبيق", "Clean a file": "تنقية ملف",
@@ -176,7 +176,7 @@ $("nav").onkeydown = e => {
 const CHOICES = {
   quality: ["Quality", [["small", "Light", "for slower computers"], ["normal", "Normal", "picks what fits"], ["strong", "Strong", "clearest voices"]]],
   sounds: ["What to keep", [["all", "Voices and sounds", "the usual choice"], ["voices", "Voices only", "least music"], ["more", "More sounds", "lets more music through"], ["nosinging", "No singing", "speech and sounds"]]],
-  delay: ["Delay", [["auto", "Automatic", "quick and clean"], ["0.5", "Half a second", "quickest, more music"], ["1", "1 second", "a little cleaner"], ["2", "2 seconds", "cleaner"], ["4", "4 seconds", "cleanest"]]]
+  delay: ["Delay", [["auto", "Automatic", "quick and clean"], ["0.3", "Quickest", "a little more music"], ["0.5", "Half a second", "less work"], ["1", "1 second", "a little cleaner"], ["2", "2 seconds", "cleaner"], ["4", "4 seconds", "cleanest"]]]
 };
 // `all` holds what is chosen; `delay` is its name for the delay, if it has one.
 // Calls `changed` with the name, and whether the choice is final.

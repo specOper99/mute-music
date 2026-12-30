@@ -97,10 +97,11 @@ impl Meter {
     }
 
     /// After a step that took `spent` seconds. The speakers have sound up to `sent`
-    /// on the capture clock, which is at `captured` now. If the picture is not
+    /// on the capture clock, and `more` that is good enough; the clock is at
+    /// `captured` now. If the picture is not
     /// shifted, the sound gets later with each gap.
-    pub fn step(&mut self, input: &[Frame], out: &[Frame], spent: f32, sent: u64, captured: u64, picture: bool) {
-        let late = captured as f64 - sent as f64 - self.shift;
+    pub fn step(&mut self, input: &[Frame], out: &[Frame], spent: f32, (sent, more): (u64, u64), captured: u64, picture: bool) {
+        let late = captured as f64 - (sent + more) as f64 - self.shift;
         if late > 0.0 {
             self.now.gaps += 1;
             if !picture {
@@ -245,7 +246,7 @@ mod tests {
         let x: Vec<Frame> = (0..4410).map(|i| [if i % 2 == 0 { 0.4 } else { -0.4 }; 2]).collect();
         let delayed: Vec<Frame> = (0..4410).map(|i| if i < 100 { [0.0; 2] } else { x[i - 100].map(|v| v / 2.0) }).collect();
         // Captured 4410 and 2205 more while working; the speakers have 8820.
-        m.step(&x, &delayed, 0.05, 8820, 6615, true);
+        m.step(&x, &delayed, 0.05, (8820, 0), 6615, true);
         assert_eq!(m.line(&Config::live(), false), None, "not that often");
         m.since -= Duration::from_secs(1);
         let s = Sample::read(&m.line(&Config::live(), false).unwrap()).unwrap();
@@ -256,7 +257,10 @@ mod tests {
         // The speakers ran dry: with a picture the delay stays, without one it grows.
         for (picture, longer) in [(true, 0.0), (false, 1000.0)] {
             let mut m = Meter::new(0);
-            m.step(&x, &x, 0.05, 8820, 9820, picture);
+            m.step(&x, &x, 0.05, (8820, 1000), 9820, picture);
+            assert_eq!(m.now.gaps, 0, "the spare was enough");
+            m.taken = 0;
+            m.step(&x, &x, 0.05, (8820, 0), 9820, picture);
             assert_eq!(m.now.gaps, 1);
             assert!((m.now.delay as f64 - (8820.0 + longer) / 44100.0).abs() < 1e-4, "{picture} {}", m.now.delay);
         }

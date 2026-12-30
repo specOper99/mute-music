@@ -84,7 +84,7 @@ two minutes:
 
 | | Meaning |
 |---|---|
-| Delay | how late you hear the sound. The chart also shows when it is ready; if that takes longer, there is a gap |
+| Delay | how late you hear the sound. The chart also shows when it is ready; if that takes much longer, there is a gap |
 | Load | the part of the time spent working. Below about 70 % works well |
 | Music taken out | its share of what is playing at the moment |
 | Interruptions | how often the computer was too busy and the sound broke off |
@@ -119,7 +119,7 @@ which you can change while you listen; the browser remembers them:
 | Without music / Original | switch between the two at any moment to compare |
 | Quality | *Light*, *Normal* or *Strong*, as above |
 | What to keep | voices and sounds, voices only, more sounds, or no singing |
-| Delay | *Automatic*, or half a second, 1, 2 or 4 seconds; see [How late the sound is](#how-late-the-sound-is) |
+| Delay | *Automatic*, *Quickest*, or half a second, 1, 2 or 4 seconds; see [How late the sound is](#how-late-the-sound-is) |
 | Music left in | from none to all of it |
 | Volume | up to one and a half times as loud |
 | Show the picture | turn it off if you only listen |
@@ -139,7 +139,7 @@ Press Ctrl+C to stop; then everything plays as before. Nothing is installed or
 left behind.
 
 The sound arrives a little late, because the model needs to hear a moment before
-it can judge it: 0.7 s on a fast desktop computer, about 1 s on slower ones. You can
+it can judge it: 0.35 s on a fast desktop computer with Linux, up to about 1 s on slower ones. You can
 [choose](#how-late-the-sound-is). Calls and games are not a good fit: they cannot
 wait that long.
 
@@ -168,8 +168,9 @@ The app and the page let you choose under *Delay*; in a terminal, use `--delay`:
 
 | Choice | In a terminal | Meaning |
 |---|---|---|
-| *Automatic* | nothing, or `--delay auto` | as quick as this computer can without losing quality or being kept busy: 0.7 s on a fast desktop computer, about 1 s on slower ones |
-| *Half a second* | `--delay 0.5` | the quickest, but a little more music stays. Fast desktop computers can still use the full models, most others then use the small ones only |
+| *Automatic* | nothing, or `--delay auto` | as quick as this computer can without losing quality: 0.35 s on a fast desktop computer with Linux, up to about 1 s on slower ones. It takes many short steps, which is more work |
+| *Quickest* | `--delay 0.3` | 0.26 s there. A little more music stays, mostly in the first seconds of a sound |
+| *Half a second* | `--delay 0.5` | longer steps, so less work for a fast computer. Slow ones then use the small models only |
 | *1 second* | `--delay 1` | a little cleaner, on fast computers |
 | *2 seconds*, *4 seconds* | `--delay 2`, `--delay 4` | cleaner still: the models hear more of what follows. Slower computers also get time for the full models |
 
@@ -330,14 +331,15 @@ This is with music and voices at once. Without music, or with music alone, *Defa
 needs about half of it, because most networks rest then.
 
 Files take about a quarter of their playing time with 8 threads. Live mode uses
-up to 530 MB of memory, about 260 MB with `--middle` and 150 MB with `--small`.
+up to 600 MB of memory, about 300 MB with `--middle` and 170 MB with `--small`.
 
 Live mode measures the computer when it starts and picks the best models that
 fit the delay; if none fit, it makes the delay longer. On the processor above,
 the full models fit an automatic delay of 0.7 s with 8 threads and of about 1 s
 with 4. On slower computers live mode uses only the small models, three times
 (`--middle`) or once (`--small`). If the computer gets busy later, it switches to
-lighter models for a while. A sudden slowdown can cause one short gap.
+lighter models for a while. A step that is up to 0.1 s late is bridged; after a longer slowdown there can be one
+short gap.
 
 `mute-music bench` shows the numbers for your computer. While nothing plays,
 the model rests.
@@ -390,7 +392,14 @@ and `--strong` do not rest.
 
 Listening live, the networks remember what they found out about the sound they have
 already heard, and only work on what is new and what will be played. That is why
-short steps, and so a short delay, are affordable.
+short steps, and so a short delay, are affordable. Their inner layers look at frames
+of up to 0.7 s, far longer than a step, so they keep one memory for each way the
+steps can fall on those frames. So nothing is forgotten: a network that remembers
+several seconds needs to hear much less of what follows, and leaves less music.
+
+Every step also gives a first answer about the sound just after it. If the next step is
+late, that is played, and the real answer takes over smoothly. So live mode needs
+little time in reserve.
 
 The networks run on an engine written for them, without other libraries. Most of
 their work is in 3 x 3 filters, which it does with Winograd's method: a quarter

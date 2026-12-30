@@ -10,7 +10,7 @@ use crate::net::{Net, Work, BINS, PASSES};
 use crate::pool::{Pool, Shards};
 use crate::singing::Gate;
 use crate::strong::{self, Strong};
-use crate::voice::{self, Size, Voice};
+use crate::voice::{self, Size, Voice, EVEN};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -19,12 +19,9 @@ const HOP: usize = 512;
 /// Quieter than this (about -80 dBFS) counts as silence and is passed through.
 const SILENCE: f32 = 1e-4;
 /// What the voice network should hear before the sound it is asked about, at
-/// least (0.3 s). Steps that remember get twice as much, which costs them little:
-/// with less, 1 to 2 dB more music was left.
+/// least (0.3 s), and twice as much where that costs little: with less, 1 to 2 dB
+/// more music was left. This is for the first step; later ones remember more.
 const BEFORE: usize = 12 * voice::HOP;
-/// Steps that are a multiple of this fit the pictures of sound at the three
-/// largest of the four sizes the voice networks remember (93 ms).
-const EVEN: usize = 4 * voice::HOP;
 /// How far the last check may turn a sound down: by 4 dB. More was measured to
 /// silence other sounds for little gain.
 const CHECK: f32 = 0.63;
@@ -42,11 +39,15 @@ const UNSURE: usize = 16 * HOP;
 
 /// Useful amounts of future for the voice networks: each leaves up to a decibel
 /// less music than the next.
-pub const AHEAD: [usize; 4] = [155 * HOP, 86 * HOP, 43 * HOP, 36 * HOP];
+pub const AHEAD: [usize; 5] = [155 * HOP, 86 * HOP, 43 * HOP, 36 * HOP, SOME];
 
-/// Enough of the future (0.14 s) for short steps to be as good as long ones. With
-/// the 0.09 s of [`Config::live`], other sounds got a trace quieter.
-pub const NEAR: usize = 12 * HOP;
+/// Enough of the future (0.14 s) for short steps to be better than long ones were.
+pub const SOME: usize = 12 * HOP;
+
+/// The least future (0.05 s) with which the voice networks still work well once they
+/// have heard a few seconds. Before that, about 1 dB more music is left. With none at
+/// all, that much is left all the time.
+pub const NEAR: usize = 4 * HOP;
 
 /// Where the network for all sounds removes or leaves less than these shares of the
 /// power, there is probably no music, or nothing else. The other networks would only
@@ -114,7 +115,7 @@ impl Default for Config {
 impl Config {
     /// For listening live: little delay.
     pub const fn live() -> Config {
-        Config { window: 344 * HOP, lookahead: 8 * HOP, fade: 2 * HOP, passes: PASSES, music: 0.0, size: Size::Full, voices_only: false, strong: false, patience: PATIENT, more_sounds: false, remove_singing: false, ahead: 0 }
+        Config { window: 344 * HOP, lookahead: NEAR, fade: 2 * HOP, passes: PASSES, music: 0.0, size: Size::Full, voices_only: false, strong: false, patience: PATIENT, more_sounds: false, remove_singing: false, ahead: 0 }
     }
 
     /// The same with a quarter less work, for slower computers.
@@ -145,19 +146,14 @@ impl Config {
         if self.finds_music() {
             return self.window.saturating_sub(self.lookahead + self.fade + N);
         }
-        self.longest_step(BEFORE)
-    }
-
-    /// The longest step that leaves the networks `before` samples of what came
-    /// before.
-    fn longest_step(&self, before: usize) -> usize {
         let hears = if self.strong {
             // Always the same length.
             strong::WINDOW.min(self.window)
         } else {
             ((self.window / voice::HOP + 1) / voice::GRAIN * voice::GRAIN).saturating_sub(1) * voice::HOP
         };
-        hears.saturating_sub(before + self.delay())
+        let most = hears.saturating_sub(BEFORE + self.delay());
+        if most < EVEN { most } else { most / EVEN * EVEN }
     }
 
     /// Whether the network that finds music is used; only that one needs the whole
@@ -170,17 +166,14 @@ impl Config {
         self.remove_singing && self.music < 1.0
     }
 
-    /// Steps worth taking live, from short to long. The networks remember most of
-    /// what they found out if a step is a multiple of [`EVEN`]. With `rich`, they
-    /// also hear at least 0.6 s of what came before instead of 0.3 s, which leaves
-    /// up to a decibel less music. Empty if the network that finds music is used:
-    /// for that one, any step will do.
-    pub fn good_steps(&self, rich: bool) -> Vec<usize> {
+    /// Steps worth taking live, from short to long: the networks only remember what
+    /// they found out if a step is a multiple of [`EVEN`]. Empty if the network that
+    /// finds music is used: for that one, any step will do.
+    pub fn good_steps(&self) -> Vec<usize> {
         if self.finds_music() {
             return vec![];
         }
-        let most = self.longest_step(if rich { 2 * BEFORE } else { BEFORE });
-        (2..=most / EVEN).map(|n| n * EVEN).collect()
+        (1..=self.max_step() / EVEN).map(|n| n * EVEN).collect()
     }
 
     /// How much of `waiting` samples to take next, if normally it is `step`. More
@@ -348,6 +341,19 @@ impl Remover {
             g.process(&mut out[from..], &self.hist[start..start + n]);
         }
         self.tail.copy_from_slice(&self.buf[n..]);
+    }
+
+    /// What to play next if the next step is late: what the last one made of the sound
+    /// that it was only given for context. Goes on seamlessly where that one ended.
+    pub fn spare(&self) -> Vec<Frame> {
+        let (left, fade) = (self.cfg.music, self.cfg.fade);
+        let x = &self.hist[self.cfg.window - self.cfg.lookahead - fade..];
+        let mut y: Vec<Frame> = self.earlier.iter().zip(x).map(|(s, x)| std::array::from_fn(|c| s[c] + left * (x[c] - s[c]))).collect();
+        for (i, (y, t)) in y.iter_mut().zip(&self.tail).enumerate() {
+            let g = (i as f32 + 0.5) / fade as f32;
+            *y = std::array::from_fn(|c| y[c] * g + t[c] * (1.0 - g));
+        }
+        y
     }
 
     /// Cleans `start..end` of the window and leaves the result in `buf`. The
@@ -703,14 +709,13 @@ mod tests {
     #[test]
     fn good_steps_are_even_and_leave_enough_of_the_past() {
         let c = Config::live();
-        let (all, rich) = (c.good_steps(false), c.good_steps(true));
+        let all = c.good_steps();
         assert!(all.iter().all(|n| n.is_multiple_of(EVEN) && *n <= c.max_step()));
-        assert_eq!(all[0], 2 * EVEN);
-        assert_eq!((all.len() - rich.len()) * EVEN, BEFORE);
+        assert_eq!((all[0], all.last()), (EVEN, Some(&c.max_step())));
         let r = Remover::new(Arc::default(), Arc::new(Pool::new(1)), c);
-        for n in rich {
+        for n in all.iter().copied() {
             let start = c.window - c.delay() - n;
-            assert!(start - r.context(start) >= 2 * BEFORE);
+            assert!(start - r.context(start) >= if n < 2 * RATE { 2 * BEFORE } else { BEFORE });
         }
         // Normal, slightly late, very late.
         assert_eq!(c.next_step(all[1] + 9, all[1]), all[1]);
@@ -732,6 +737,29 @@ mod tests {
             r.step(&x[..cfg.max_step()], &mut out);
             assert!(cfg.max_step() > 2 * RATE && out.len() == cfg.max_step() && out.iter().flatten().all(|v| v.is_finite()));
         }
+    }
+
+    #[test]
+    fn a_late_step_can_be_bridged() {
+        let x = noise(16 * EVEN);
+        let mut r = remover(Config { size: Size::Small, music: 0.5, ..Config::live() });
+        let (mut out, mut spare, mut apart, mut all) = (vec![], vec![], 0.0, 0.0);
+        for (step, x) in x.chunks(EVEN).enumerate() {
+            let from = out.len();
+            r.step(x, &mut out);
+            // Begins where the last step ended, and is close to what really comes.
+            for (i, (a, b)) in spare.iter().zip(&out[from..]).enumerate() {
+                let (a, b): (&Frame, &Frame) = (a, b);
+                assert!(i > 0 || (a[0] - b[0]).abs() < 1e-3, "{a:?} {b:?}");
+                if step > 2 {
+                    apart += (a[0] - b[0]).powi(2);
+                    all += b[0].powi(2);
+                }
+            }
+            spare = r.spare();
+            assert_eq!(spare.len(), r.cfg.delay());
+        }
+        assert!(all > 1.0 && apart < 0.2 * all, "{apart} of {all}");
     }
 
     #[test]

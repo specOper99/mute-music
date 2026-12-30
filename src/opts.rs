@@ -2,7 +2,7 @@
 
 use mute_music::stream::{Config, RATE};
 use mute_music::strong::default_file;
-use mute_music::voice::Size;
+use mute_music::voice::{Size, EVEN};
 use std::path::PathBuf;
 
 pub const HELP: &str = "\
@@ -47,9 +47,9 @@ app:
   --install              add it to the menu of apps (Linux)
 
 live:
-  --delay SECONDS        total delay to aim for: 0.5 is quickest but leaves
-                         more music; 1, 2 and 4 leave less. Without it, or
-                         with \"auto\": as short as this computer can without
+  --delay SECONDS        total delay to aim for: 0.3 is quickest but leaves a
+                         little more music; 1, 2 and 4 leave less. Without it,
+                         or with \"auto\": as short as this computer can without
                          losing quality
   --output NAME          play through this device instead of the current default
   --no-default           do not make \"No Music\" the default output (Linux)
@@ -196,7 +196,8 @@ impl Opts {
             o.threads = (cores / 2).clamp(1, 8);
         }
         if o.step == 0 {
-            o.step = RATE * 2;
+            // The networks only remember if steps fit them.
+            o.step = if o.cfg.finds_music() { RATE * 2 } else { RATE * 2 / EVEN * EVEN };
         }
         o.cfg.ahead = ahead.unwrap_or(base.ahead);
         if o.cfg.max_step() < RATE / 10 {

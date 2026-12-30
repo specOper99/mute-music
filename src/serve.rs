@@ -332,7 +332,7 @@ impl Server {
         let (c, plan) = *known.entry(kind).or_insert_with(|| {
             // "Voices only" does less work than keeping the other sounds, so the
             // same plan will do.
-            let (c, plan, _) = tune(&self.engine, Config { music: 0.0, voices_only: cfg.strong, ..cfg }, want, false);
+            let (c, plan, _) = tune(&self.engine, Config { music: 0.0, voices_only: cfg.strong, ..cfg }, want, false, false);
             (c, plan)
         });
         (Config { music: cfg.music, voices_only: cfg.voices_only, ..c }, plan)
@@ -578,7 +578,7 @@ impl Server {
             Err(e) => return problem("400 Bad Request", &e),
         };
         let value = |name: &str| r.query.split('&').find_map(|p| p.strip_prefix(name)?.strip_prefix('='));
-        let want = value("delay").and_then(|v| v.parse().ok()).filter(|v| (0.5..=5.0).contains(v));
+        let want = value("delay").and_then(|v| v.parse().ok()).filter(|v| (0.3..=5.0).contains(v));
         // The page opens a second session to change options without a break, and
         // names those it already has.
         let own = |id: &String| value("with").is_some_and(|w| w.split(',').any(|w| w == id));

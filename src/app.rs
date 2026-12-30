@@ -56,7 +56,7 @@ impl Settings {
                 "keep" => self.keep = v.parse().unwrap_or(self.keep).min(100),
                 // Files of version 0.2 say 1 for the quickest choice there was.
                 "delay" if v == "auto" || v == "1" && between == '\n' => self.delay = None,
-                "delay" | "wait" => self.delay = v.parse().ok().filter(|d| (0.5..=5.0).contains(d)).or(self.delay),
+                "delay" | "wait" => self.delay = v.parse().ok().filter(|d| (0.3..=5.0).contains(d)).or(self.delay),
                 "lang" => self.lang = one_of(v, &["en", "ar"]).unwrap_or(self.lang.clone()),
                 _ => {}
             }
@@ -659,7 +659,7 @@ mod tests {
         t.read(&s.text(), '\n');
         assert_eq!(s, t);
         assert_eq!(s.args(), ["live", "--delay", "auto", "--keep-music", "100", "--strong"]);
-        for (delay, kept) in [("1", Some(1.0)), ("0.5", Some(0.5)), ("auto", None)] {
+        for (delay, kept) in [("1", Some(1.0)), ("0.3", Some(0.3)), ("0.5", Some(0.5)), ("auto", None)] {
             s.read(&format!("delay={delay}"), '&');
             t.read(&s.text(), '\n');
             assert_eq!((s.delay, t.delay), (kept, kept));

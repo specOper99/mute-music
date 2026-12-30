@@ -451,10 +451,10 @@ pub fn run(o: &Opts) -> Res<()> {
     });
     std::thread::spawn(move || ask(&shared));
     let mut notes = Notes::new();
-    let done = work.run(&feed, false, |out| {
+    let done = work.run(&feed, false, |out, next| {
         let captured = feed.input.lock().unwrap().total;
         let mut queue = queue.lock().unwrap();
-        queue.send(out, captured);
+        queue.send(out, next, captured);
         notes.look(&mut queue);
         Ok(())
     });

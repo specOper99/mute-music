@@ -2,6 +2,7 @@
 //! another sample rate, a clock that may run a little differently, and on
 //! Windows sound that was turned down very far.
 
+use super::Spare;
 use mute_music::stream::{Frame, RATE};
 use std::collections::VecDeque;
 
@@ -85,11 +86,13 @@ impl Resampler {
 
 /// Cleaned sound on its way to the speakers, at the rate of the networks.
 ///
-/// If the computer is too busy for a moment, there is a short gap, and from then
-/// on the sound is later by as much. So the next such moment passes unheard.
+/// If the computer is too busy for a moment, the spare sound is played. If that is not
+/// enough, there is a short gap, and from then on the sound is later by as much. So the
+/// next such moment passes unheard.
 #[derive(Default)]
 pub struct Queue {
     frames: VecDeque<Frame>,
+    spare: Spare,
     started: bool,
     /// How much longer the sound takes than at the start, in samples, and its
     /// average.
@@ -112,10 +115,12 @@ pub struct Queue {
 const TOO_LATE: f64 = RATE as f64 / 2.0;
 
 impl Queue {
-    pub fn send(&mut self, new: Vec<Frame>, captured: u64) {
+    /// `next` is played if what follows `new` is late.
+    pub fn send(&mut self, mut new: Vec<Frame>, next: Vec<Frame>, captured: u64) {
         if !self.started {
             (self.started, self.captured) = (true, captured);
         }
+        self.spare.renew(&mut new, next);
         self.frames.extend(new);
     }
 
@@ -134,8 +139,11 @@ impl Queue {
             self.longer -= drop as f64;
             self.since = 0;
         }
-        let have = n.min(self.frames.len());
+        let mut have = n.min(self.frames.len());
         out.extend(self.frames.drain(..have));
+        let spare = self.spare.take(n - have);
+        out.extend_from_slice(spare);
+        have += spare.len();
         self.longer -= have as f64;
         if have < n {
             out.resize(out.len() + n - have, [0.0; 2]);
@@ -302,7 +310,7 @@ mod tests {
         for turn in 0..seconds * 100 {
             // 10 ms; each sample carries the time it was captured at.
             captured += 441;
-            q.send((0..441).map(|i| [(position + i) as f32 / 1e6; 2]).collect(), captured);
+            q.send((0..441).map(|i| [(position + i) as f32 / 1e6; 2]).collect(), vec![], captured);
             position += 441;
             due += 480.0 * speakers;
             let n = due as usize;
@@ -332,15 +340,18 @@ mod tests {
     /// Plays 10 ms at a time what `bring(turn)` says is captured and cleaned by
     /// then, in turns, after 0.1 s of silence. Returns the numbers of the samples
     /// that were heard, without the silence.
-    fn heard(turns: usize, bring: impl Fn(usize) -> usize) -> (Vec<u32>, u32) {
+    fn heard(turns: usize, spare: usize, bring: impl Fn(usize) -> usize) -> (Vec<u32>, u32) {
         let (mut q, mut s) = (Queue::default(), Speaker::new(RATE as f64, false));
-        q.send(vec![[0.0; 2]; 4410], 0);
+        q.send(vec![[0.0; 2]; 4410], vec![], 0);
         let (mut sent, mut out) = (0, vec![]);
         for turn in 0..turns {
             let to = bring(turn) * 441;
-            q.send((sent..to).map(|i| [(i + 1) as f32; 2]).collect(), to as u64);
+            let piece = |a: usize, b: usize| (a..b).map(|i| [(i + 1) as f32; 2]).collect();
+            if to > sent {
+                q.send(piece(sent, to), piece(to, to + spare), to as u64);
+            }
             sent = to;
-            s.play(&mut q, to as u64, 441, |_, x| out.push(x[0] as u32));
+            s.play(&mut q, to as u64, 441, |_, x| out.push(x[0].round() as u32));
         }
         out.retain(|&v| v > 0);
         (out, q.gaps)
@@ -350,21 +361,26 @@ mod tests {
     fn a_busy_moment_loses_nothing() {
         let whole = |v: &[u32]| v.windows(2).all(|w| w[1] == w[0] + 1);
         // The capture comes in bursts of 80 ms: not even a gap.
-        let (v, gaps) = heard(600, |t| (t + 1) / 8 * 8);
+        let (v, gaps) = heard(600, 0, |t| (t + 1) / 8 * 8);
         assert!(whole(&v) && gaps == 0 && v.len() > 580 * 441);
         // Nothing for 0.3 s and then all at once, five times: one gap, nothing lost.
-        let (v, gaps) = heard(600, |t| if t % 100 >= 70 { t / 100 * 100 + 70 } else { t + 1 });
+        let (v, gaps) = heard(600, 0, |t| if t % 100 >= 70 { t / 100 * 100 + 70 } else { t + 1 });
         assert!(whole(&v) && gaps == 1 && v.len() > 540 * 441, "{gaps} {}", v.len());
         // The capture is gone for two seconds and goes on where it was.
-        let (v, gaps) = heard(900, |t| (t + 1).min(200.max(t.saturating_sub(200))));
+        let (v, gaps) = heard(900, 0, |t| (t + 1).min(200.max(t.saturating_sub(200))));
         assert!(whole(&v) && gaps <= 2, "{gaps}");
+        // Bursts of 160 ms need more than the buffer: with a spare, still no gap.
+        let burst = |t: usize| if t < 159 { t + 1 } else { (t + 1) / 16 * 16 };
+        assert!(heard(600, 0, burst).1 > 0);
+        let (v, gaps) = heard(600, 4000, burst);
+        assert!(whole(&v) && gaps == 0 && v.len() > 570 * 441, "{gaps} {}", v.len());
     }
 
     #[test]
     fn same_rate_and_clock_change_nothing() {
         let (mut q, mut s) = (Queue::default(), Speaker::new(44100.0, false));
         let x = tone(700.0, 44100.0, 3000);
-        q.send(x.clone(), 0);
+        q.send(x.clone(), vec![], 0);
         let mut y = vec![];
         for turn in 1..=6 {
             s.play(&mut q, turn * 500, 500, |_, v| y.push(v));

@@ -95,6 +95,7 @@ const CHOICES: [Choice; 3] = [
     ]),
     (50, "delay", ["Delay", "التأخير"], &[
         ("auto", ["Automatic", "تلقائي"]),
+        ("0.3", ["Quickest", "الأسرع"]),
         ("0.5", ["Half a second", "نصف ثانية"]),
         ("1", ["1 second", "ثانية واحدة"]),
         ("2", ["2 seconds", "ثانيتان"]),
