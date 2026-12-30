@@ -9,7 +9,8 @@ pub struct Lock(#[allow(dead_code)] Option<File>);
 
 /// None if another process has it.
 pub fn lock(at: &Path) -> Option<Lock> {
-    let Ok(f) = OpenOptions::new().create(true).append(true).open(at) else { return Some(Lock(None)) };
+    // Windows only locks files that are open for more than appending.
+    let Ok(f) = OpenOptions::new().create(true).read(true).append(true).open(at) else { return Some(Lock(None)) };
     match f.try_lock() {
         Ok(()) => Some(Lock(Some(f))),
         Err(TryLockError::WouldBlock) => None,
