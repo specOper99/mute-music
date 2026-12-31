@@ -103,9 +103,9 @@ impl Work {
     }
 
     /// Cleans what `feed` brings until live mode ends. `send` passes sound on to
-    /// the speakers. If the picture is shifted, the delay must stay the same, and
-    /// what is late is dropped.
-    /// With each piece it gets what to play if the next one is late.
+    /// the speakers, with what to play if the next piece is late. If the picture is
+    /// shifted, the delay must stay the same, and what is late is dropped; only then
+    /// is `feed` locked while `send` works.
     fn run(mut self, feed: &Feed, picture: bool, mut send: impl FnMut(Vec<Frame>, Vec<Frame>) -> Res<()>) -> Res<()> {
         let (p, r) = (self.plan, &mut self.remover);
         // How far that reaches.
@@ -144,7 +144,10 @@ impl Work {
                 let wait = (p.buffer as u64).saturating_sub(now);
                 // The picture is shifted by exactly the delay that was announced.
                 q.ledger.sent = if picture { p.buffer as u64 } else { now + wait };
+                // Without a shifted picture, `send` looks at what was captured.
+                drop(q);
                 send(vec![[0.0; 2]; wait as usize], vec![])?;
+                q = feed.input.lock().unwrap();
             }
             if let Some(m) = &mut meter {
                 m.step(&input, &out, spent, (q.ledger.sent - q.spare.used as u64, more), now, picture);
@@ -318,6 +321,34 @@ mod tests {
         // Used up.
         q.spare.renew(&mut vec![], count(0, 30));
         assert_eq!((q.spare.take(50).len(), q.spare.take(50).len()), (30, 0));
+    }
+
+    /// On Windows and macOS, `send` needs to know how much was captured.
+    #[test]
+    fn sending_may_look_at_the_capture() {
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let cfg = Config { size: mute_music::voice::Size::Small, ..Config::live() };
+            let plan = Plan { step: cfg.good_steps()[0], buffer: 20000, delay: 20000 + cfg.delay() };
+            let work = Work { remover: Engine::new(2).remover(cfg), cfg, plan, cost: 0.01, report: true };
+            let feed = Feed::default();
+            feed.push(|x| x.resize(plan.step, [0.1; 2]));
+            let mut pieces = 0;
+            let done = work.run(&feed, false, |out, _| {
+                let captured = feed.input.lock().unwrap().total;
+                tell.send((out.len(), captured)).unwrap();
+                pieces += 1;
+                if pieces == 4 {
+                    feed.end("enough");
+                } else if pieces > 1 {
+                    feed.push(|x| x.resize(x.len() + plan.step, [0.1; 2]));
+                }
+                Ok(())
+            });
+            assert_eq!(done.unwrap_err().to_string(), "enough");
+        });
+        let heard: Vec<_> = (0..4).map(|_| told.recv_timeout(Duration::from_secs(20)).expect("it waits for itself")).collect();
+        assert!(heard[1..].iter().all(|x| x.0 == heard[1].0) && heard[3].1 > heard[1].1, "{heard:?}");
     }
 
     /// Nothing takes sound out in that test, so all that came is still there.
