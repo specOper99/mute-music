@@ -173,7 +173,8 @@ def usual(all_, after):
 
 
 def denied(all_, words):
-    with Player(all_):
+    # It asks only while something plays, and a busy Mac may need a minute to start.
+    with Player(write("longer.wav", np.tile(read(all_), 4))):
         live = Live()
         live.wait("Waiting for permission")
         time.sleep(1)

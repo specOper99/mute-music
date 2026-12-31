@@ -15,7 +15,10 @@ const RESERVE: f32 = 2.0;
 /// The same for who asks for less than [`USUAL`]. Who hears gaps can choose a
 /// longer delay, or gets it by itself where the picture is not shifted.
 const QUICK_RESERVE: f32 = 1.5;
-/// The same where [`Remover::spare`] fills in for a step that is late.
+/// Where [`Remover::spare`] fills in for a step that is late, the reserve is shorter by
+/// as much as that sounds good, in seconds,
+const SPARE: f32 = 0.1;
+/// but at least this long.
 const SPARE_RESERVE: f32 = 1.25;
 
 /// How much longer than measured the graphics chip may take before the usual
@@ -49,11 +52,12 @@ pub fn plan(cfg: &Config, want: f32, cost: f32) -> Plan {
     let fixed = cfg.delay() as f32 / RATE as f32 + IO_MARGIN + cost * RESERVE;
     // A step may use at most 70 % of the time it covers.
     let step = (want - fixed).max(cost / 0.7).clamp(0.1, cfg.max_step() as f32 / RATE as f32);
-    plan_step(cfg, (step * RATE as f32) as usize, cost, RESERVE)
+    plan_step(cfg, (step * RATE as f32) as usize, cost * RESERVE)
 }
 
-fn plan_step(cfg: &Config, step: usize, cost: f32, reserve: f32) -> Plan {
-    let buffer = step + ((cost * reserve + IO_MARGIN) * RATE as f32) as usize;
+/// `work` is the time that a step may take, in seconds.
+fn plan_step(cfg: &Config, step: usize, work: f32) -> Plan {
+    let buffer = step + ((work + IO_MARGIN) * RATE as f32) as usize;
     Plan { step, buffer, delay: buffer + cfg.delay() }
 }
 
@@ -83,13 +87,10 @@ impl Cost {
 /// [`EASY`].
 fn choose(cfg: &Config, want: Option<f32>, spare: bool, cost: Cost) -> (Plan, f32) {
     // The strong model needs the time to wait for its turn.
-    let reserve = match want {
-        _ if spare && !cfg.strong => SPARE_RESERVE,
-        Some(w) if w < USUAL => QUICK_RESERVE,
-        _ => RESERVE,
-    };
+    let reserve = if want.is_some_and(|w| w < USUAL) { QUICK_RESERVE } else { RESERVE };
+    let work = |cost: f32| if spare && !cfg.strong { (cost * reserve - SPARE).max(cost * SPARE_RESERVE) } else { cost * reserve };
     let steps = |most: f32| {
-        let all = cfg.good_steps().into_iter().map(|n| (plan_step(cfg, n, cost.of(n), reserve), cost.of(n)));
+        let all = cfg.good_steps().into_iter().map(|n| (plan_step(cfg, n, work(cost.of(n))), cost.of(n)));
         all.filter(move |(p, c)| share(p, *c) <= most)
     };
     let quickest = |a: &(Plan, f32), b: &(Plan, f32)| a.0.delay.cmp(&b.0.delay);
@@ -101,7 +102,7 @@ fn choose(cfg: &Config, want: Option<f32>, spare: bool, cost: Cost) -> (Plan, f3
     found.or_else(|| steps(0.7).min_by(quickest)).unwrap_or_else(|| {
         // Too slow for live use whatever the step.
         let n = cfg.good_steps().pop().unwrap_or(cfg.max_step());
-        (plan_step(cfg, n, cost.of(n), reserve), cost.of(n))
+        (plan_step(cfg, n, work(cost.of(n))), cost.of(n))
     })
 }
 
@@ -422,6 +423,14 @@ mod tests {
         let quick = get(None, 0.02).0;
         assert_eq!(quick.step, all[1]);
         assert_eq!(choose(&c, None, true, Cost { step: 0.02, sample: 0.0 }).0.step, all[0]);
+        // A spare saves time, but no more than it lasts.
+        for (cost, saved) in [(0.05, 0.0375), (0.4, 0.1)] {
+            let buffer = |spare| {
+                let p = choose(&c, Some(1.5), spare, Cost { step: cost, sample: 0.0 }).0;
+                (p.buffer - p.step) as f32 / RATE as f32
+            };
+            assert!((buffer(false) - buffer(true) - saved).abs() < 1e-3, "{cost}");
+        }
         let (p, cost) = get(None, 0.15);
         assert!(p.step > quick.step && p.delay < RATE && share(&p, cost) <= EASY, "{p:?} {cost}");
         // Whoever asks for the shortest delay does not get a longer one than that.
