@@ -18,7 +18,7 @@ use mute_music::{
     pool::Pool,
     stream::{Config, Frame, Nets, Remover, RATE},
     strong::Strong,
-    voice::Size,
+    voice::{Size, EVEN},
 };
 use opts::Opts;
 use std::io::{self, IsTerminal, Read, Write};
@@ -179,15 +179,7 @@ fn bench(o: &Opts) -> Res<()> {
     println!("threads   all sounds: full  middle   small   more sounds: full   small   voices only: full   small   files");
     for n in threads.into_iter().filter(|&n| n <= std::thread::available_parallelism().map_or(1, |n| n.get())) {
         let e = Engine::new(n);
-        let time = |cfg: Config, step: usize| {
-            let mut r = e.remover(cfg);
-            let x: Vec<Frame> = (0..step).map(|i| [((i * 7919 % 1013) as f32 / 1013.0 - 0.5); 2]).collect();
-            let mut out = vec![];
-            r.step(&x, &mut out);
-            let t = Instant::now();
-            r.step(&x, &mut out);
-            t.elapsed().as_secs_f32()
-        };
+        let time = |cfg: Config, step: usize| pace::measure(&mut e.remover(cfg), step, 3);
         let live = |c: Config| {
             // The steps live mode takes when it is free to choose.
             let step = c.good_steps().get(1).copied().unwrap_or(RATE / 2);
@@ -196,7 +188,8 @@ fn bench(o: &Opts) -> Res<()> {
         let [a, m, b] = live(Config::live());
         let [e1, _, e2] = live(Config { more_sounds: true, ..Config::live() });
         let [c, _, d] = live(Config { voices_only: true, ..Config::live() });
-        let file = 2.0 / time(Config::files(), RATE * 2);
+        let step = RATE * 2 / EVEN * EVEN;
+        let file = step as f32 / RATE as f32 / time(Config::files(), step);
         println!("{n:7}   {a:14.0} %   {m:3.0} %   {b:3.0} %   {e1:15.0} %   {e2:3.0} %   {c:15.0} %   {d:3.0} %   {file:4.1}x");
     }
     Ok(())

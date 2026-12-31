@@ -277,24 +277,25 @@ and nobody speaks (0 is best):
 
 | | Music left behind speech | Music left behind other sounds | Sounds lost | Music alone |
 |---|---|---|---|---|
-| default | -23.3 dB | -21.0 dB | 2.5 dB | -43 dB |
-| default with `--delay 0.5`, if fast enough | -23.0 dB | -19.9 dB | 2.9 dB | -43 dB |
-| default with `--delay 1` | -23.6 dB | -21.4 dB | 2.6 dB | -45 dB |
-| default with `--delay 2` | -24.3 dB | -22.4 dB | 2.6 dB | -47 dB |
-| default with `--delay 4`, and files | -25.0 dB | -23.2 dB | 2.8 dB | -49 dB |
-| `--middle` | -22.6 dB | -21.7 dB | 3.4 dB | -40 dB |
-| `--middle --delay 0.5` | -22.2 dB | -20.2 dB | 3.4 dB | -40 dB |
-| `--small` | -20.6 dB | -19.4 dB | 2.4 dB | -47 dB |
-| `--small --delay 0.5` | -19.5 dB | -18.7 dB | 2.3 dB | -48 dB |
+| default | -23.7 dB | -21.4 dB | 3.0 dB | -47 dB |
+| default with `--delay 0.3`, if fast enough | -22.5 dB | -19.4 dB | 3.1 dB | -38 dB |
+| default with `--delay 0.5`, if fast enough | -23.9 dB | -21.3 dB | 2.8 dB | -47 dB |
+| default with `--delay 1` | -24.4 dB | -22.0 dB | 2.6 dB | -48 dB |
+| default with `--delay 2` | -24.4 dB | -22.8 dB | 2.9 dB | -50 dB |
+| default with `--delay 4`, and files | -25.2 dB | -23.4 dB | 2.9 dB | -50 dB |
+| `--middle` | -23.2 dB | -21.9 dB | 3.9 dB | -48 dB |
+| `--middle --delay 0.5` | -23.3 dB | -21.9 dB | 3.4 dB | -48 dB |
+| `--small` | -20.8 dB | -19.5 dB | 2.5 dB | -49 dB |
+| `--small --delay 0.5` | -21.1 dB | -19.6 dB | 2.4 dB | -50 dB |
 | `--more-sounds` | -18.3 dB | -15.1 dB | 0.7 dB | -31 dB |
 | `--more-sounds --small` | -16.9 dB | -14.5 dB | 0.6 dB | -25 dB |
-| `--voices-only` | -24.4 dB | | all | -51 dB |
-| `--voices-only --small` | -21.1 dB | | most | -33 dB |
+| `--voices-only` | -25.0 dB | | all | -56 dB |
+| `--voices-only --small` | -22.0 dB | | most | -35 dB |
 
 All settings make speech only 0.4 to 0.7 dB quieter. With Arabic speech
-(18 mixes), the default left -18.7 dB of music, `--small` -16.2, `--more-sounds`
--15.4, and the last two together -13.8. Take
-the numbers as a guide, not as a benchmark.
+(18 mixes, measured with an earlier version), the default left -18.7 dB of music,
+`--small` -16.2, `--more-sounds` -15.4, and the last two together -13.8. Take the
+numbers as a guide, not as a benchmark.
 
 What to expect:
 
@@ -322,15 +323,18 @@ Share of the available time that live mode needs on one fast desktop processor
 
 | Threads | Default: full | middle | small | `--more-sounds`: full | small | `--voices-only`: full | small |
 |---|---|---|---|---|---|---|---|
-| 1 | 174 % | 83 % | 27 % | 312 % | 221 % | 118 % | 28 % |
-| 2 | 92 % | 45 % | 15 % | 164 % | 118 % | 63 % | 15 % |
-| 4 | 58 % | 27 % | 9 % | 95 % | 70 % | 38 % | 9 % |
-| 8 | 37 % | 19 % | 6 % | 60 % | 44 % | 23 % | 6 % |
+| 1 | 162 % | 79 % | 26 % | 258 % | 192 % | 109 % | 27 % |
+| 2 | 84 % | 41 % | 13 % | 133 % | 98 % | 57 % | 14 % |
+| 4 | 47 % | 23 % | 8 % | 71 % | 53 % | 31 % | 8 % |
+| 8 | 31 % | 16 % | 5 % | 44 % | 33 % | 20 % | 6 % |
 
-This is with music and voices at once. Without music, or with music alone, *Default*
+This is for steps of 0.19 s, or 0.5 s with `--more-sounds`, as with `--delay 0.5` or
+longer. For the shortest delay, *Automatic* takes steps of 0.09 s where it can. The
+full models then need almost twice as much: about 60 % with 8 threads. This is with
+music and voices at once. Without music, or with music alone, *Default*
 needs about half of it, because most networks rest then.
 
-Files take about a quarter of their playing time with 8 threads. Live mode uses
+Files take about a fifth of their playing time with 8 threads. Live mode uses
 up to 600 MB of memory, about 300 MB with `--middle` and 170 MB with `--small`.
 
 Live mode measures the computer when it starts and picks the best models that

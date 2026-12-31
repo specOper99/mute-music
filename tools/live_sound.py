@@ -104,7 +104,7 @@ class Live:
             self.lines.append(line.strip())
             print("   |", line.rstrip(), flush=True)
 
-    def wait(self, start, seconds=40):
+    def wait(self, start, seconds=90):
         end = time.time() + seconds
         while time.time() < end:
             for line in self.lines:

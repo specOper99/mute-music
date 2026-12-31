@@ -201,11 +201,12 @@ fn share(p: &Plan, cost: f32) -> f32 {
     cost / p.step as f32 * RATE as f32
 }
 
-/// What a first try has shown about the networks, by size and whether it was the
-/// strong model. How far they hear ahead makes little difference.
+/// What has been measured about the networks, by size and whether it was the strong
+/// model, and whether that was done with care. How far they hear ahead makes little
+/// difference.
 #[derive(Default)]
 struct Known {
-    costs: Vec<((Size, bool), Cost)>,
+    costs: Vec<((Size, bool), Cost, bool)>,
     /// Whether late steps are bridged.
     spare: bool,
 }
@@ -221,10 +222,11 @@ fn fit(engine: &Engine, cfg: &Config, want: Option<f32>, most: f32, known: &mut 
         let mut r = engine.remover(*cfg);
         let long = steps[(steps.len() - 1).min(5)];
         let costs = |r: &mut Remover, tries| Cost::from((short, measure(r, short, tries)), (long, measure(r, long, tries)));
+        let kind = (cfg.size, cfg.strong);
+        let mut each = None;
         if !last {
-            let kind = (cfg.size, cfg.strong);
-            let first = known.costs.iter().find(|(k, _)| *k == kind).map(|(_, c)| *c);
-            let first = first.unwrap_or_else(|| {
+            let first = known.costs.iter().find(|k| k.0 == kind).map(|k| (k.1, k.2));
+            let (first, sure) = first.unwrap_or_else(|| {
                 // The others take at least so many times as long as the small one,
                 // so they need no try of their own on a very slow computer.
                 let times = match cfg.size {
@@ -238,15 +240,16 @@ fn fit(engine: &Engine, cfg: &Config, want: Option<f32>, most: f32, known: &mut 
                 // If this takes so long, a longer step will not save it.
                 let hopeless = one > most_delay;
                 let c = if hopeless { Cost { step: one, sample: 0.0 } } else { Cost::from((short, one), (long, measure(&mut r, long, 1))) };
-                known.costs.push((kind, c));
-                c
+                known.costs.push((kind, c, false));
+                (c, false)
             });
             let (p, cost) = choose(cfg, want, spare, first);
             if p.delay as f32 > most_delay * 1.2 * RATE as f32 || share(&p, cost) > most * 1.3 {
                 return (p, cost);
             }
+            each = sure.then_some(first);
         }
-        let mut each = costs(&mut r, 4);
+        let mut each = each.unwrap_or_else(|| costs(&mut r, 4));
         let (mut p, mut cost) = choose(cfg, want, spare, each);
         for _ in 0..3 {
             let real = measure(&mut r, p.step, 3);
@@ -256,6 +259,8 @@ fn fit(engine: &Engine, cfg: &Config, want: Option<f32>, most: f32, known: &mut 
             each = Cost { step: each.step * real / cost, sample: each.sample * real / cost };
             (p, cost) = choose(cfg, want, spare, each);
         }
+        known.costs.retain(|k| k.0 != kind);
+        known.costs.push((kind, each, true));
         return (p, cost);
     }
     let want = most_delay;
@@ -280,9 +285,8 @@ fn fit(engine: &Engine, cfg: &Config, want: Option<f32>, most: f32, known: &mut 
 }
 
 /// Times `tries` steps of `n` samples of noise with all networks at work; the slowest
-/// one counts. Hiccups
-/// matter less for steps that take long, so those get fewer tries.
-fn measure(r: &mut Remover, n: usize, tries: usize) -> f32 {
+/// one counts. Hiccups matter less for steps that take long, so those get fewer tries.
+pub fn measure(r: &mut Remover, n: usize, tries: usize) -> f32 {
     let mut s = 1u32;
     let noise: Vec<Frame> = (0..n)
         .map(|_| {
