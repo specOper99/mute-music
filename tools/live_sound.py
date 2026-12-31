@@ -104,7 +104,8 @@ class Live:
             self.lines.append(line.strip())
             print("   |", line.rstrip(), flush=True)
 
-    def wait(self, start, seconds=90):
+    def wait(self, start, seconds=120):
+        # Trying out the models may take a minute on GitHub's Macs, without a word.
         end = time.time() + seconds
         while time.time() < end:
             for line in self.lines:
@@ -113,7 +114,13 @@ class Live:
             if self.p.poll() is not None:
                 break
             time.sleep(0.05)
-        raise SystemExit(f"live mode did not say '{start}', only {self.lines}")
+        if MAC and self.p.poll() is None:
+            # Shows whether it is still working or stuck, and where.
+            subprocess.run(["sudo", "sample", str(self.p.pid), "2", "-file", at("stuck.txt")], stdout=subprocess.DEVNULL, timeout=60)
+            with open(at("stuck.txt"), errors="replace") as f:
+                print(f.read(12000), flush=True)
+        how = "ended and" if self.p.poll() is not None else f"runs for {seconds} s but"
+        raise SystemExit(f"live mode {how} did not say '{start}', only {self.lines}")
 
     def settle(self):
         """Waits until the cleaned sound has arrived."""
@@ -173,7 +180,7 @@ def usual(all_, after):
 
 
 def denied(all_, words):
-    # It asks only while something plays, and a busy Mac may need a minute to start.
+    # Long enough to still play after a slow start: it asks only while something plays.
     with Player(write("longer.wav", np.tile(read(all_), 4))):
         live = Live()
         live.wait("Waiting for permission")

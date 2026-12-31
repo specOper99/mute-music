@@ -175,6 +175,12 @@ impl Default for Watch {
 }
 
 impl Watch {
+    /// Whether files are being cleaned or were cleaned since the start.
+    #[cfg_attr(not(any(target_os = "linux", target_os = "macos", windows)), allow(dead_code))]
+    pub fn has_files(&self) -> bool {
+        self.files > 0 || self.file.is_some()
+    }
+
     pub fn turned(&mut self, on: bool) {
         (self.on, self.last) = (on.then(Instant::now), None);
         if on {

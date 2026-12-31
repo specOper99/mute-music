@@ -127,7 +127,7 @@ calls! {
 }
 
 #[cfg(unix)]
-unsafe fn driver() -> Option<Ptr> {
+pub(crate) unsafe fn driver() -> Option<Ptr> {
     extern "C" {
         fn dlopen(name: *const c_char, how: i32) -> *mut c_void;
         fn dlsym(lib: *mut c_void, name: *const c_char) -> *mut c_void;
@@ -138,7 +138,7 @@ unsafe fn driver() -> Option<Ptr> {
 }
 
 #[cfg(windows)]
-unsafe fn driver() -> Option<Ptr> {
+pub(crate) unsafe fn driver() -> Option<Ptr> {
     #[link(name = "kernel32")]
     extern "system" {
         fn LoadLibraryA(name: *const c_char) -> *mut c_void;
@@ -153,7 +153,7 @@ unsafe fn driver() -> Option<Ptr> {
 }
 
 #[cfg(not(any(unix, windows)))]
-unsafe fn driver() -> Option<Ptr> {
+pub(crate) unsafe fn driver() -> Option<Ptr> {
     None
 }
 

@@ -1,6 +1,6 @@
 //! Cleaning audio and video files with the help of ffmpeg.
 
-use crate::{filter, Engine, Res};
+use crate::{filter, get, Engine, Res};
 use mute_music::stream::{Config, RATE};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -10,11 +10,21 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 /// which could make ffmpeg read other files or network addresses.
 const FORMATS: &str = "aac,ac3,aiff,amr,ape,asf,avi,caf,eac3,flac,flv,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mp3,mpeg,mpegts,ogg,opus,wav,w64,wv";
 
-fn tool(name: &str) -> Command {
+/// Where ffmpeg or ffprobe is: the computer's own, or the one this program got.
+fn find(name: &str) -> Option<PathBuf> {
     // Programs opened from the desktop of a Mac are not told of these places.
     let known = ["/opt/homebrew/bin", "/usr/local/bin"].map(|d| Path::new(d).join(name));
-    let known = known.iter().find(|p| cfg!(target_os = "macos") && p.exists());
-    let mut c = Command::new(known.map_or(Path::new(name), |p| p));
+    let known = known.into_iter().find(|p| cfg!(target_os = "macos") && p.exists());
+    known.or_else(|| get::in_path(name)).or_else(|| Some(get::tool(name)).filter(|p| p.is_file()))
+}
+
+/// Whether files can be cleaned.
+pub fn ready() -> bool {
+    ["ffmpeg", "ffprobe"].iter().all(|n| find(n).is_some())
+}
+
+fn tool(name: &str) -> Command {
+    let mut c = Command::new(find(name).unwrap_or(name.into()));
     // No black window for each run.
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
@@ -41,7 +51,7 @@ pub fn probe(path: &Path) -> Res<Info> {
     let mut c = tool("ffprobe");
     c.args(["-show_entries", "format=duration:stream=codec_type:stream_disposition=attached_pic", "-of", "flat"]);
     input(&mut c, path);
-    let o = c.output().map_err(|e| format!("cannot run ffprobe ({e}). Install ffmpeg to clean files"))?;
+    let o = c.output().map_err(|e| format!("cannot run ffprobe ({e}). Cleaning files needs ffmpeg; get it with: mute-music get files"))?;
     let t = String::from_utf8_lossy(&o.stdout);
     if !o.status.success() {
         let why = String::from_utf8_lossy(&o.stderr);
@@ -89,7 +99,7 @@ pub fn clean(
     e: &Engine, cfg: Config, step: usize, src: &Path, dst: &Path, video: bool, cancel: &AtomicBool,
     mut progress: impl FnMut(f64),
 ) -> Res<()> {
-    let need = |e| format!("cannot run ffmpeg ({e}). Install ffmpeg to clean files");
+    let need = |e| format!("cannot run ffmpeg ({e}). Cleaning files needs it; get it with: mute-music get files");
     let mut c = tool("ffmpeg");
     input(&mut c, src);
     // Fill gaps, so sound that starts late or has holes stays in sync.

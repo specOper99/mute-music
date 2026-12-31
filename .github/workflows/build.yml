@@ -138,7 +138,7 @@ jobs:
     name: live on ${{ matrix.on }}
     needs: build
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:

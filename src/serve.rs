@@ -360,6 +360,8 @@ impl Server {
                     return problem("500 Internal Server Error", &e.to_string());
                 }
             }
+            ("POST", ["get", "stop"]) => app.stop_setup(),
+            ("POST", ["get", what @ ("strong" | "files" | "update" | "look")]) => app.get(what, r.query == "use=1"),
             ("POST", ["quit"]) => {
                 app.ending();
                 let app = app.clone();

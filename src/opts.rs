@@ -20,14 +20,17 @@ Usage:
   mute-music pipe              filter raw audio from stdin to stdout
                                (32-bit float, stereo, 44100 Hz)
   mute-music bench             show how fast this computer is
+  mute-music get strong        download and set up the strong model (913 MB)
+  mute-music get files         the same for ffmpeg, which cleaning files needs
+  mute-music get update        bring this program to the newest version
 
 Options:
   --keep-music PERCENT   leave some of the music in (default 0)
   --voices-only          keep voices and nothing else: lets the least music
                          through, but footsteps, doors and applause go too
   --strong               keep voices only, found by the strong model: clearer
-                         voices. Needs a good graphics chip and the model's
-                         file, which is not included (see README)
+                         voices. Needs a good graphics chip and, once,
+                         \"mute-music get strong\"
   --strong-file FILE     the same, with the file at another place
   --more-sounds          keep more of the deep and quiet sounds that can go with
                          the music while nobody speaks, but let more music

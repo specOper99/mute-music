@@ -749,7 +749,7 @@ pub fn run(o: &Opts) -> Res<()> {
     // SAFETY: the handler only uses atomics.
     unsafe { SetConsoleCtrlHandler(on_console, 1) };
     stop_with_parent(o);
-    Command::new(std::env::current_exe()?)
+    Command::new(crate::exe()?)
         .args(["live-guard", &std::process::id().to_string()])
         .creation_flags(0x0800_0000)
         .stdin(Stdio::null())

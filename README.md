@@ -44,7 +44,8 @@ card.
 
 Get the file for your computer from the
 [latest release](https://github.com/specOper99/mute-music/releases/latest) and
-unpack it. To clean files, install [ffmpeg](https://ffmpeg.org/download.html) too.
+unpack it. Nothing else has to be installed: what cleaning files and the strong model
+need, the app gets with one click.
 
 * **Linux**: run `./mute-music app`. With `./mute-music app --install` it also
   appears in your menu of apps; keep the program where it is afterwards.
@@ -89,6 +90,20 @@ two minutes:
 | Music taken out | its share of what is playing at the moment |
 | Interruptions | how often the computer was too busy and the sound broke off |
 
+If something is missing, the window offers to get it, with one click:
+
+| | What the app does |
+|---|---|
+| *Strong* quality | checks the graphics chip, downloads the [strong model](#the-strong-model) (913 MB) and prepares it. On Linux it also installs the graphics driver, if there is none; the system asks for your password |
+| *Files* | downloads ffmpeg and ffprobe (about 60 MB), unless the computer has them. They go into the app's own folder |
+| A new version | downloads it, checks it, puts it in place of the old one and starts again with the same choices |
+
+Once a day the app asks GitHub whether there is a new version, and nothing is
+installed until you press *Update now*. It sends nothing about you or what you
+listen to; turn it off with *Look for a new version once a day*. Apart from that, the
+app uses the internet only for downloads that you ask for. Every download is checked
+against its SHA-256 checksum.
+
 The icon is green while music is removed, grey when it is off, and has a dot when it
 is getting ready (orange) or something did not work (red). Its menu shows what is
 happening, turns the switch, and changes quality, what to keep and the delay without
@@ -105,7 +120,7 @@ GNOME the icon needs the *AppIndicator* extension, which Ubuntu already has.
 |---|---|
 | slow, or without a fan | *Light* |
 | normal | *Normal*: the program picks what fits |
-| with a good graphics chip | *Strong*, for the clearest voices ([needs a file](#the-strong-model)) |
+| with a good graphics chip | *Strong*, for the clearest voices ([one download](#the-strong-model)) |
 
 ### A browser tab
 
@@ -181,7 +196,7 @@ program says how late the sound is.
 | Option | Meaning |
 |---|---|
 | `--voices-only` | keep voices and nothing else: lets the least music through |
-| `--strong` | voices only, found by a much larger model on the graphics chip: clearer voices ([needs a file](#the-strong-model)) |
+| `--strong` | voices only, found by a much larger model on the graphics chip: clearer voices ([one download](#the-strong-model)) |
 | `--more-sounds` | keep more of the deep and quiet sounds that can go with the music, but let more music through |
 | `--delay SECONDS` | how late the sound may be, see [above](#how-late-the-sound-is) |
 | `--keep-music 20` | leave 20 % of the music in |
@@ -231,14 +246,17 @@ the choice "Voices only".
 You need:
 
 * a good graphics chip with a Vulkan 1.3 driver and about 1 GB of free memory;
-* the model, which is too large to be part of this program: download
-  `MelBandRoformer.ckpt` (913 MB) from
-  <https://huggingface.co/KimberleyJSN/melbandroformer>, then run this once,
-  with Python, numpy and PyTorch:
+* the model, which is too large to be part of this program. Choose *Strong* in the
+  app and press *Download and set up*, or run this once:
 
 ```bash
-python tools/export_strong.py MelBandRoformer.ckpt
+mute-music get strong
 ```
+
+It checks the graphics chip first. Then it downloads `MelBandRoformer.ckpt` (913 MB)
+from <https://huggingface.co/KimberleyJSN/melbandroformer> and makes a file of
+457 MB from it, for which it needs 1.4 GB of free space for a moment. If the download
+breaks off, the next try goes on from there. It does not work on Macs yet.
 
 If the graphics chip is late because something else keeps it busy, the usual voice
 models do that part, so the sound does not stop.
@@ -420,6 +438,7 @@ bits per number, which changes the scores for speech by less than 0.1 dB. Tests 
 | `src/stream.rs` | windows, crossfades, stereo |
 | `src/singing.rs` | finding singing by its pitch, for `--remove-singing` |
 | `src/app.rs`, `once.rs`, `tray/` | the app in the background, only once, and its icon on each system |
+| `src/get.rs`, `fetch.rs`, `convert.rs`, `unpack.rs` | getting the strong model, ffmpeg and new versions |
 | `src/stats.rs` | the numbers for the window and the icon |
 | `src/live/`, `pace.rs` | taking over the sound of each system, and delay control |
 | `src/media.rs`, `serve.rs`, `page.html` | files and the web page |
@@ -455,10 +474,12 @@ to help you live by it.
 * تطبيق بزر واحد، بالعربية والإنجليزية، يبقى في شريط المهام ويعمل بعد إغلاق نافذته.
 * على لينكس: ينقّي كل ما يشغّله الحاسوب مباشرة. وعلى ويندوز وماك: الملفات وألسنة
   المتصفح فقط حتى الآن.
-* لا حساب ولا إعلانات ولا حاجة إلى الإنترنت، وما تسمعه لا يغادر حاسوبك.
+* لا حساب ولا إعلانات، ولا حاجة إلى الإنترنت بعد التثبيت، وما تسمعه لا يغادر حاسوبك.
+  يسأل البرنامج مرة في اليوم عن إصدار جديد، ويمكنك إيقاف ذلك.
 
 نزّله من [صفحة الإصدارات](https://github.com/specOper99/mute-music/releases/latest)، وفك
-الضغط، ثم افتح البرنامج. ولتنقية الملفات ثبّت ffmpeg أيضًا.
+الضغط، ثم افتح البرنامج. وما يلزم لتنقية الملفات أو للجودة القوية ينزّله
+البرنامج بضغطة واحدة، وكذلك يحدّث نفسه.
 
 ليس البرنامج كاملًا: قد يبقى أثر من آلة عالية تحت الصوت.
 

@@ -18,7 +18,7 @@ pub use windows::run;
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub fn run(_: std::sync::Arc<App>) {}
 
-use crate::app::{App, Settings, State, LIVE};
+use crate::app::{App, Settings, Setup, State, LIVE};
 use std::time::Duration;
 
 /// What the picture of the icon says.
@@ -74,6 +74,8 @@ const OPEN: u32 = 1;
 const TOGGLE: u32 = 2;
 pub const QUIT: u32 = 4;
 const LOGIN: u32 = 5;
+const UPDATE: u32 = 6;
+const STRONG: u32 = 33;
 
 type Words = [&'static str; 2];
 
@@ -142,14 +144,28 @@ pub fn look(app: &App) -> Look {
         let part = (part * 100.0).floor();
         if ar == 1 { format!("تنقية {short}: {part:.0}%") } else { format!("Cleaning {short}: {part:.0} %") }
     });
-    Look { mark, title: title[ar].into(), menu: menu(&s, title[ar], &detail, file, app.starts_at_login(), strong_exists(), ar), detail }
+    Look { mark, title: title[ar].into(), menu: menu(&s, title[ar], &detail, file, app.starts_at_login(), strong_exists(), &app.setup(), &app.newer(), ar), detail }
+}
+
+/// What is being set up, in one line.
+fn setting_up(s: &Setup, ar: usize) -> Option<String> {
+    let what = match s.what.as_str() {
+        "strong" => ["Setting up the strong model", "إعداد النموذج القوي"],
+        "files" => ["Setting up files", "إعداد تنقية الملفات"],
+        "update" => ["Updating", "جارٍ التحديث"],
+        _ => return None,
+    }[ar];
+    s.busy.then(|| match s.part() {
+        Some(p) => format!("{what}: {:.0}{}", (p * 100.0).floor(), [" %", "%"][ar]),
+        None => format!("{what}…"),
+    })
 }
 
 fn strong_exists() -> bool {
     mute_music::strong::default_file().exists()
 }
 
-fn menu(s: &Settings, title: &str, detail: &str, file: Option<String>, login: bool, strong: bool, ar: usize) -> Vec<Item> {
+fn menu(s: &Settings, title: &str, detail: &str, file: Option<String>, login: bool, strong: bool, setup: &Setup, newer: &str, ar: usize) -> Vec<Item> {
     let item = |id, label: &str, kind| Item { id, label: label.into(), kind, usable: true };
     let note = |id, label: &str| Item { usable: false, ..item(id, label, Kind::Note) };
     let line = |id| item(id, "", Kind::Line);
@@ -161,6 +177,7 @@ fn menu(s: &Settings, title: &str, detail: &str, file: Option<String>, login: bo
         m.push(note(11, detail));
     }
     m.extend(file.map(|f| note(12, &f)));
+    m.extend(setting_up(setup, ar).map(|t| note(13, &t)));
     if !m.is_empty() {
         m.push(line(20));
     }
@@ -170,9 +187,9 @@ fn menu(s: &Settings, title: &str, detail: &str, file: Option<String>, login: bo
         m.push(line(21));
         for (first, name, label, values) in CHOICES {
             let now = s.choice(name);
-            let picks = values.iter().zip(first + 1..).map(|((value, label), id)| Item {
-                usable: *value != "strong" || strong,
-                ..item(id, label[ar], Kind::Pick(now == *value))
+            let picks = values.iter().zip(first + 1..).map(|((value, label), id)| {
+                let label = if id == STRONG && !strong { ["Strong, needs a download…", "قوية، تحتاج إلى تنزيل…"] } else { *label };
+                item(id, label[ar], Kind::Pick(now == *value))
             });
             // The strong model knows voices only.
             let usable = name != "sounds" || s.choice("quality") != "strong";
@@ -180,6 +197,10 @@ fn menu(s: &Settings, title: &str, detail: &str, file: Option<String>, login: bo
         }
     }
     m.push(line(22));
+    if !newer.is_empty() {
+        let label = [format!("Update to version {newer}"), format!("التحديث إلى الإصدار {newer}")];
+        m.push(Item { usable: !setup.busy, ..item(UPDATE, &label[ar], Kind::Act) });
+    }
     m.push(item(LOGIN, ["Start with the computer", "التشغيل مع بدء الحاسوب"][ar], Kind::Check(login)));
     m.push(item(QUIT, ["Quit", "إنهاء"][ar], Kind::Act));
     m
@@ -197,6 +218,11 @@ pub fn act(app: &App, id: u32) {
         OPEN => app.show(),
         TOGGLE => app.toggle(),
         QUIT => app.quit(),
+        // Cleaned files that nobody saved yet would be lost; the window says so.
+        UPDATE if app.watch().has_files() => app.show_at("#update"),
+        UPDATE => app.get("update", false),
+        // The window says what it needs and asks first.
+        STRONG if !strong_exists() => app.show_at("#strong"),
         LOGIN => {
             if let Err(e) = app.start_at_login(!app.starts_at_login()) {
                 eprintln!("mute-music: {e}");
@@ -275,7 +301,8 @@ mod tests {
     fn menu_shows_what_is_chosen() {
         let s = Settings::default();
         for ar in 0..2 {
-            let m = menu(&s, "a", "b", Some("c".into()), false, false, ar);
+            let mut setup = Setup { what: "strong".into(), busy: true, ..Setup::default() };
+            let m = menu(&s, "a", "b", Some("c".into()), false, false, &setup, "9.9.9", ar);
             let every = all(&m);
             let mut ids: Vec<_> = every.iter().map(|i| i.id).collect();
             ids.sort();
@@ -285,9 +312,14 @@ mod tests {
             assert!(every.iter().all(|i| i.kind == Kind::Line || !i.label.is_empty()));
             let picked: Vec<_> = every.iter().filter(|i| i.kind == Kind::Pick(true)).map(|i| i.id).collect();
             assert_eq!(picked, [32, 41, 51], "normal, all sounds, automatic");
-            assert!(!every.iter().find(|i| i.id == 33).unwrap().usable, "the strong model is not there");
+            let find = |id| every.iter().find(|i| i.id == id).unwrap();
+            assert!(find(STRONG).label.ends_with('…'), "the strong model is not there");
+            assert!(find(UPDATE).label.contains("9.9.9") && !find(UPDATE).usable, "one thing at a time");
+            assert_eq!(setting_up(&setup, ar).as_ref(), Some(&find(13).label));
+            setup.busy = false;
+            assert_eq!(setting_up(&setup, ar), None);
         }
-        assert!(menu(&s, "a", "", None, false, true, 0).iter().all(|i| i.id != 11 && i.id != 12));
+        assert!(menu(&s, "a", "", None, false, true, &Setup::default(), "", 0).iter().all(|i| ![11, 12, 13, UPDATE].contains(&i.id)));
     }
 
     #[test]

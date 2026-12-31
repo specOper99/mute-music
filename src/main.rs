@@ -4,6 +4,9 @@
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod live;
 mod app;
+mod convert;
+mod fetch;
+mod get;
 mod media;
 #[cfg(target_os = "macos")]
 mod objc;
@@ -13,6 +16,7 @@ mod pace;
 mod serve;
 mod stats;
 mod tray;
+mod unpack;
 
 use mute_music::{
     pool::Pool,
@@ -45,6 +49,7 @@ fn main() {
         "serve" => serve::run(&o),
         "pipe" => pipe(&o),
         "bench" => bench(&o),
+        "get" => get::run(&o),
         "version" => {
             println!("mute-music {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -61,6 +66,15 @@ fn main() {
         eprintln!("mute-music: {e}");
         std::process::exit(1);
     }
+}
+
+/// Where this program is, also after an update has replaced it.
+pub fn exe() -> Res<PathBuf> {
+    static EXE: OnceLock<PathBuf> = OnceLock::new();
+    if EXE.get().is_none() {
+        let _ = EXE.set(std::env::current_exe()?);
+    }
+    Ok(EXE.get().unwrap().clone())
 }
 
 /// The loaded network and thread pool, shared by everything in the process.
@@ -89,9 +103,13 @@ impl Engine {
 
     /// Loads the strong model unless that has been tried before.
     pub fn load_strong(&self) -> Result<(), String> {
+        // It may still come.
+        if self.loaded.get().is_none() && !self.strong.exists() {
+            return Err("the strong model is not here yet. Get it with: mute-music get strong".into());
+        }
         let load = || {
             let at = self.strong.display();
-            let file = std::fs::read(&self.strong).map_err(|e| format!("cannot read the strong model at {at} ({e}). See README.md for how to get it"))?;
+            let file = std::fs::read(&self.strong).map_err(|e| format!("cannot read the strong model at {at} ({e})"))?;
             let s = Strong::new(&file).map_err(|e| format!("the strong model does not work here: {e}"))?;
             eprintln!("The strong model runs on {}.", s.chip());
             self.nets.set_strong(s);

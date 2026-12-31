@@ -89,11 +89,22 @@ pub fn default_file() -> std::path::PathBuf {
         .join("strong.bin")
 }
 
+/// The graphics chip that would run the model, or why there is none.
+pub fn chip() -> Result<String, String> {
+    Gpu::new().map(|g| g.name.clone())
+}
+
+/// Whether anything is installed to use graphics chips with.
+pub fn has_driver() -> bool {
+    // SAFETY: only looks the library up.
+    unsafe { crate::gpu::driver() }.is_some()
+}
+
 impl Strong {
     /// Loads the model onto the graphics chip.
     pub fn new(file: &[u8]) -> Result<Strong, String> {
         if file.len() != FILE || !file.starts_with(b"MMW2") {
-            return Err("this is not a complete file of the strong model; make it again with tools/export_strong.py".into());
+            return Err("this is not a complete file of the strong model; remove it and get it again with: mute-music get strong".into());
         }
         let mut gpu = Gpu::new()?;
         let matmul = match gpu.matrix {

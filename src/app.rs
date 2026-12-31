@@ -8,12 +8,12 @@
 
 use crate::opts::Opts;
 use crate::stats::{Sample, Watch};
-use crate::{once, serve, tray, Res};
+use crate::{get, media, once, serve, tray, Res};
 use mute_music::strong;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -35,11 +35,13 @@ pub struct Settings {
     delay: Option<f32>,
     /// `en` or `ar`; empty means the language of the system.
     pub lang: String,
+    /// Look for a newer version once a day.
+    news: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { on: false, quality: "normal".into(), sounds: "all".into(), keep: 0, delay: None, lang: String::new() }
+        Settings { on: false, quality: "normal".into(), sounds: "all".into(), keep: 0, delay: None, lang: String::new(), news: true }
     }
 }
 
@@ -51,6 +53,7 @@ impl Settings {
         for (k, v) in text.split(between).filter_map(|p| p.trim().split_once('=')) {
             match k {
                 "on" => self.on = v == "1",
+                "news" => self.news = v == "1",
                 "quality" => self.quality = one_of(v, &["small", "normal", "strong"]).unwrap_or(self.quality.clone()),
                 "sounds" => self.sounds = one_of(v, &["all", "more", "voices", "nosinging"]).unwrap_or(self.sounds.clone()),
                 "keep" => self.keep = v.parse().unwrap_or(self.keep).min(100),
@@ -64,7 +67,7 @@ impl Settings {
     }
 
     fn text(&self) -> String {
-        format!("on={}\nquality={}\nsounds={}\nkeep={}\n{}={}\nlang={}\n", self.on as u8, self.quality, self.sounds, self.keep, if self.delay.is_some() { "wait" } else { "delay" }, self.late(), self.lang)
+        format!("on={}\nquality={}\nsounds={}\nkeep={}\n{}={}\nlang={}\nnews={}\n", self.on as u8, self.quality, self.sounds, self.keep, if self.delay.is_some() { "wait" } else { "delay" }, self.late(), self.lang, self.news as u8)
     }
 
     /// The choice called `name`, in the words of the web page.
@@ -114,6 +117,28 @@ pub enum State {
     Failed(String),
 }
 
+/// The last thing that was set up, or is being set up: `strong`, `files`, `update`,
+/// or `look` for looking whether there is a newer version. Empty at first.
+#[derive(Clone, Default)]
+pub struct Setup {
+    pub what: String,
+    pub busy: bool,
+    /// What is done at the moment, how much of it, and how much there is.
+    pub step: String,
+    pub done: u64,
+    pub total: u64,
+    /// Whether it worked; if not, why, unless it was stopped.
+    pub ok: bool,
+    pub error: String,
+}
+
+impl Setup {
+    /// How much of this step is done, if that is known.
+    pub fn part(&self) -> Option<f64> {
+        (self.total > 0).then(|| self.done as f64 / self.total as f64)
+    }
+}
+
 struct Inner {
     settings: Settings,
     state: State,
@@ -133,6 +158,14 @@ pub struct App {
     ending: AtomicBool,
     /// When the window was opened last.
     shown: Mutex<Option<Instant>>,
+    setup: Mutex<Setup>,
+    /// What to set up, and whether to use it for the whole computer then.
+    wishes: Mutex<mpsc::Sender<(String, bool)>>,
+    /// The other end of what is setting up now, to stop it.
+    stopper: Mutex<Option<ChildStdin>>,
+    /// The newest version, if it is newer than this one.
+    newer: Mutex<String>,
+    port: u16,
     folder: PathBuf,
     pub url: String,
 }
@@ -219,6 +252,8 @@ pub fn run(o: &Opts) -> Res<()> {
     if o.install {
         return install();
     }
+    // An update may put another file in this one's place.
+    crate::exe()?;
     // Held until the program ends.
     let Some(_only) = only_one(&folder, !o.hidden)? else {
         println!("Mute Music is already running.");
@@ -227,6 +262,7 @@ pub fn run(o: &Opts) -> Res<()> {
     let listener = TcpListener::bind(("127.0.0.1", o.port)).or_else(|_| TcpListener::bind(("127.0.0.1", 0)))?;
     let port = listener.local_addr()?.port();
     std::fs::write(folder.join("port"), port.to_string())?;
+    std::thread::spawn(get::tidy);
 
     let mut settings = Settings::default();
     settings.read(&std::fs::read_to_string(folder.join("settings")).unwrap_or_default(), '\n');
@@ -235,6 +271,7 @@ pub fn run(o: &Opts) -> Res<()> {
     #[cfg(windows)]
     std::thread::spawn(crate::live::repair);
     let (tx, rx) = mpsc::channel();
+    let (wish, wishes) = mpsc::channel();
     let app = Arc::new(App {
         inner: Mutex::new(Inner { settings, state: State::Off, version: 0 }),
         changed: Condvar::new(),
@@ -243,11 +280,18 @@ pub fn run(o: &Opts) -> Res<()> {
         login: AtomicBool::new(starts_at_login()),
         ending: AtomicBool::new(false),
         shown: Mutex::default(),
+        setup: Mutex::default(),
+        wishes: Mutex::new(wish),
+        stopper: Mutex::default(),
+        newer: Mutex::default(),
+        port,
         folder,
         url: format!("http://127.0.0.1:{port}/"),
     });
     let a = app.clone();
     std::thread::spawn(move || a.keep_live(rx));
+    let a = app.clone();
+    std::thread::spawn(move || a.set_up(wishes));
     let (a, opts) = (app.clone(), o.clone());
     std::thread::spawn(move || {
         if let Err(e) = serve::serve(&opts, listener, Some(a)) {
@@ -351,12 +395,154 @@ impl App {
     }
 
     pub fn show(&self) {
+        self.show_at("");
+    }
+
+    /// Opens the window, with something that it should show first.
+    pub fn show_at(&self, part: &str) {
         // Whoever clicks twice wants one window.
         let mut shown = self.shown.lock().unwrap();
         if shown.is_none_or(|s| s.elapsed() > Duration::from_secs(1)) {
             *shown = Some(Instant::now());
-            open_window(&self.url);
+            open_window(&format!("{}{part}", self.url));
         }
+    }
+
+    pub fn setup(&self) -> Setup {
+        self.setup.lock().unwrap().clone()
+    }
+
+    /// The newest version, or nothing if this is it.
+    pub fn newer(&self) -> String {
+        self.newer.lock().unwrap().clone()
+    }
+
+    /// Begins to set something up, unless something else is being set up.
+    pub fn get(&self, what: &str, then_use: bool) {
+        {
+            let mut s = self.setup.lock().unwrap();
+            if s.busy {
+                return;
+            }
+            *s = Setup { what: what.into(), busy: true, ..Setup::default() };
+        }
+        self.update(|_| ());
+        let _ = self.wishes.lock().unwrap().send((what.into(), then_use));
+    }
+
+    /// Stops what is being set up. What was downloaded of it is thrown away.
+    pub fn stop_setup(&self) {
+        if let Some(mut s) = self.stopper.lock().unwrap().take() {
+            let _ = s.write_all(b"x");
+        }
+    }
+
+    /// Does what `get` asks for, one after the other, and looks for a newer version
+    /// once a day.
+    fn set_up(self: Arc<Self>, wishes: mpsc::Receiver<(String, bool)>) {
+        let looked = self.folder.join("looked");
+        loop {
+            let wish = wishes.recv_timeout(Duration::from_secs(60));
+            let result = match &wish {
+                Ok((what, _)) if what == "look" => self.look(&looked),
+                Ok((what, _)) => self.run_setup(what),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    // If the clock was put back, the file is from the future.
+                    let long_ago = |t: std::time::SystemTime| t.elapsed().is_ok_and(|e| e > Duration::from_secs(24 * 3600));
+                    if self.lock().settings.news && looked.metadata().and_then(|m| m.modified()).map_or(true, long_ago) {
+                        let _ = self.look(&looked);
+                    }
+                    continue;
+                }
+                Err(_) => return,
+            };
+            let ok = result.is_ok();
+            {
+                let mut s = self.setup.lock().unwrap();
+                (s.busy, s.ok, s.error) = (false, ok, result.err().map_or(String::new(), |e| e.to_string()));
+            }
+            self.update(|_| ());
+            match wish {
+                Ok((what, true)) if ok && what == "strong" => self.set("quality=strong"),
+                Ok((what, _)) if ok && what == "update" => {
+                    // A file that is being cleaned comes first.
+                    while self.watch().file().is_some() {
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
+                    self.restart()
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn look(&self, looked: &Path) -> Res<()> {
+        // Also if it does not work, so that a computer without internet does not try
+        // all the time.
+        let _ = std::fs::write(looked, "");
+        let new = get::newer()?.unwrap_or_default();
+        *self.newer.lock().unwrap() = new;
+        self.update(|_| ());
+        Ok(())
+    }
+
+    /// Runs `mute-music get` and follows what it says.
+    fn run_setup(&self, what: &str) -> Res<()> {
+        let mut c = Command::new(crate::exe()?);
+        c.args(["get", what, "--report", "--tied"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
+        let mut c = c.spawn()?;
+        *self.stopper.lock().unwrap() = c.stdin.take();
+        for line in BufReader::new(c.stdout.take().unwrap()).lines().map_while(Result::ok) {
+            let mut p = line.split(' ');
+            if let (Some("Step"), Some(step), Some(Ok(done)), Some(Ok(total))) = (p.next(), p.next(), p.next().map(str::parse), p.next().map(str::parse)) {
+                let mut s = self.setup.lock().unwrap();
+                (s.step, s.done, s.total) = (step.into(), done, total);
+            }
+        }
+        let mut why = String::new();
+        let _ = c.stderr.take().unwrap().read_to_string(&mut why);
+        self.stopper.lock().unwrap().take();
+        match c.wait()? {
+            s if s.success() => Ok(()),
+            // It was stopped.
+            s if s.code() == Some(3) => {
+                get::tidy();
+                Err("".into())
+            }
+            _ => Err(why.lines().last().map_or("it stopped", |l| l.trim_start_matches("mute-music: ")).into()),
+        }
+    }
+
+    /// Lets the new version take the place of this one, at the same address, so that
+    /// an open window finds it.
+    fn restart(&self) {
+        self.ending();
+        let port = self.port.to_string();
+        let args = ["app", "--hidden", "--port", &port];
+        let Ok(exe) = crate::exe() else { return };
+        #[cfg(target_os = "macos")]
+        let mut c = {
+            // As the system opens it, so that permissions belong to the app.
+            let mut c = Command::new("open");
+            c.arg("-n").arg(exe.ancestors().nth(3).unwrap_or(&exe)).arg("--args");
+            c
+        };
+        #[cfg(not(target_os = "macos"))]
+        let mut c = Command::new(exe);
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
+        // It waits until this one has ended.
+        let started = c.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        if let Err(e) = started {
+            self.ending.store(false, Relaxed);
+            let mut s = self.setup.lock().unwrap();
+            s.ok = false;
+            s.error = format!("the new version is here but did not start ({e}). Quit the app and open it again");
+            return;
+        }
+        self.quit()
     }
 
     pub fn is_ending(&self) -> bool {
@@ -388,12 +574,20 @@ impl App {
             State::On(t) => ("on", t.as_str()),
             State::Failed(t) => ("failed", t.as_str()),
         };
+        let u = self.setup();
+        let [strong_size, files_size] = get::sizes();
+        let setup = format!(
+            "{{\"what\":\"{}\",\"busy\":{},\"ok\":{},\"step\":\"{}\",\"done\":{},\"total\":{},\"error\":{}}}",
+            u.what, u.busy, u.ok, u.step, u.done, u.total, serve::json(&u.error)
+        );
         let numbers = after.map_or(String::new(), |n| format!(",{}", self.watch().json(n)));
         format!(
-            "{{\"app\":true,\"live\":{LIVE},\"shifts\":{},\"on\":{},\"state\":\"{state}\",\"note\":{},\"quality\":\"{}\",\"sounds\":\"{}\",\"keep\":{},\"delay\":\"{}\",\"lang\":\"{}\",\"strong\":{},\"login\":{}{numbers}}}",
+            "{{\"app\":true,\"live\":{LIVE},\"shifts\":{},\"on\":{},\"state\":\"{state}\",\"note\":{},\"quality\":\"{}\",\"sounds\":\"{}\",\"keep\":{},\"delay\":\"{}\",\"lang\":\"{}\",\"strong\":{},\"login\":{},\
+             \"files\":{},\"sizes\":[{strong_size},{files_size}],\"version\":\"{}\",\"newer\":\"{}\",\"news\":{},\"setup\":{setup}{numbers}}}",
             // Only the device on Linux can tell players how late the sound is.
             cfg!(target_os = "linux"), s.on, serve::json(note), s.quality, s.sounds, s.keep, s.late(), self.lang(),
-            strong::default_file().exists(), self.starts_at_login()
+            strong::default_file().exists(), self.starts_at_login(),
+            media::ready(), get::VERSION, self.newer(), s.news
         )
     }
 
@@ -447,7 +641,7 @@ impl App {
 
     fn start(self: &Arc<Self>, s: &Settings) -> Res<Child> {
         self.turn(State::Starting);
-        let mut c = Command::new(std::env::current_exe()?);
+        let mut c = Command::new(crate::exe()?);
         c.args(s.args()).arg("--report");
         if cfg!(target_os = "linux") {
             c.stdin(Stdio::null());
@@ -547,7 +741,7 @@ fn open_window(url: &str) {
 
 #[cfg(target_os = "linux")]
 fn entry(hidden: bool) -> Res<String> {
-    let exe = std::env::current_exe()?;
+    let exe = crate::exe()?;
     // Signs with a meaning in these files.
     let exe = exe.to_string_lossy().replace('\\', "\\\\\\\\").replace('"', "\\\\\"").replace('$', "\\\\$").replace('`', "\\\\`").replace('%', "%%");
     Ok(format!(
@@ -591,7 +785,7 @@ fn quiet(name: &str) -> Command {
 fn start_at_login(on: bool) -> Res<()> {
     #[cfg(windows)]
     {
-        let run = format!("\"{}\" app --hidden", std::env::current_exe()?.display());
+        let run = format!("\"{}\" app --hidden", crate::exe()?.display());
         let mut c = quiet("reg");
         if on {
             c.args(["add", RUN_KEY, "/v", "MuteMusic", "/t", "REG_SZ", "/d", &run, "/f"]);
@@ -617,7 +811,7 @@ fn start_at_login(on: bool) -> Res<()> {
         #[cfg(target_os = "macos")]
         let text = format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>mute-music.app</string><key>RunAtLoad</key><true/><key>ProgramArguments</key><array><string>{}</string><string>app</string><string>--hidden</string></array></dict></plist>\n",
-            std::env::current_exe()?.to_string_lossy().replace('&', "&amp;").replace('<', "&lt;")
+            crate::exe()?.to_string_lossy().replace('&', "&amp;").replace('<', "&lt;")
         );
         std::fs::write(file, text)?;
     }

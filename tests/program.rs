@@ -286,3 +286,64 @@ fn app_stays_and_runs_only_once() {
     let kept = std::fs::read_to_string(d.join("mute-music/settings")).unwrap();
     assert!(kept.contains("quality=small") && kept.contains("keep=20") && kept.contains("lang=ar"), "{kept}");
 }
+
+/// A server that stands in for the internet: knows some paths, each with a whole answer.
+fn stand_in(pages: Vec<(&'static str, String)>) -> String {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", l.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            let mut head = String::new();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            while r.read_line(&mut head).is_ok_and(|n| n > 2) {}
+            let path = head.split(' ').nth(1).unwrap_or("");
+            let page = pages.iter().find(|(p, _)| path.starts_with(p)).map_or("HTTP/1.0 404 Not Found\r\nContent-Length: 0\r\n\r\n", |(_, a)| a);
+            let _ = s.write_all(page.as_bytes());
+        }
+    });
+    address
+}
+
+/// What `get` does in a folder of its own, with the stand-in as the internet.
+fn get(d: &Path, server: &str, exe: &Path, what: &str) -> (bool, String) {
+    let o = Command::new(exe).args(["get", what]).env("XDG_DATA_HOME", d).env("MUTE_MUSIC_TEST_SERVER", server).output().unwrap();
+    (o.status.success(), String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into())
+}
+
+#[test]
+fn get_refuses_what_it_does_not_expect() {
+    let d = temp("get");
+    let wrong = "HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\nwrong".to_string();
+    let server = stand_in(vec![("/github.com/eugeneware/", wrong)]);
+    let (ok, said) = get(&d, &server, EXE.as_ref(), "files");
+    assert!(!ok && said.contains("not the expected file"), "{said}");
+    assert_eq!(std::fs::read_dir(d.join("mute-music/tools")).unwrap().count(), 0, "nothing may stay");
+    let (ok, said) = get(&d, "http://127.0.0.1:1", EXE.as_ref(), "files");
+    assert!(!ok && said.contains("no connection"), "{said}");
+    assert!(!get(&d, &server, EXE.as_ref(), "something").0);
+}
+
+/// Only on Linux: on a Mac there is an app around the program.
+#[test]
+#[cfg(target_os = "linux")]
+fn update_changes_nothing_unless_all_is_well() {
+    let d = temp("update");
+    // Not this very file, which other tests use.
+    let exe = d.join("program");
+    std::fs::copy(EXE, &exe).unwrap();
+    let to = |v: &str| ("/github.com/specOper99/mute-music/releases/latest", format!("HTTP/1.0 302 Found\r\nLocation: https://example.org/tag/v{v}\r\nContent-Length: 0\r\n\r\n"));
+    for old in [env!("CARGO_PKG_VERSION"), "0.0.9"] {
+        let (ok, said) = get(&d, &stand_in(vec![to(old)]), &exe, "update");
+        assert!(ok && said.contains("newest version"), "{said}");
+    }
+    let zeros = "0".repeat(64);
+    let sums = ["x64", "arm64"].map(|a| format!("{zeros}  mute-music-linux-{a}.tar.gz\n")).concat();
+    let sums = format!("HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n{sums}", sums.len());
+    let bad = "HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\nwrong".to_string();
+    let release = "/github.com/specOper99/mute-music/releases/download/v99.0.0/";
+    let pages = vec![to("99.0.0"), ("/github.com/specOper99/mute-music/releases/download/v99.0.0/SHA256SUMS", sums), (release, bad)];
+    let (ok, said) = get(&d, &stand_in(pages), &exe, "update");
+    assert!(!ok && said.contains("nothing was changed"), "{said}");
+    assert_eq!(std::fs::read(&exe).unwrap(), std::fs::read(EXE).unwrap());
+    assert!(!d.join("program.new").exists());
+}

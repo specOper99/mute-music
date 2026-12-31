@@ -53,6 +53,8 @@ figure{margin:1.4rem 0 0;min-width:0}figcaption{font-size:.92rem;font-weight:600
 <p id="other" class="err" role="status" hidden>Another window is still busy with a tab or an upload. Close it when you are done there.</p>
 <nav role="tablist" id="nav" hidden><button role="tab" id="go-computer" aria-controls="computer" hidden><span>This computer</span><i></i></button><button role="tab" id="go-files" aria-controls="files"><span>Files</span><i></i></button><button role="tab" id="go-tab" aria-controls="tab"><span>Browser tab</span><i></i></button></nav>
 
+<section id="setup" hidden><h2 id="s-what"></h2><p id="s-note" role="status"></p><progress id="s-far" max="1"></progress><div class="row"><button class="go" id="s-go"></button><button id="s-no"></button></div></section>
+
 <div role="tabpanel" id="computer" aria-labelledby="go-computer" hidden>
 <section class="hero">
 <button id="power" role="switch" aria-checked="false" aria-label="Remove music from everything this computer plays"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M8 13v6M13 9v14M18 12v8M23 14v4" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
@@ -88,7 +90,8 @@ figure{margin:1.4rem 0 0;min-width:0}figcaption{font-size:.92rem;font-weight:600
 <section id="t-options"></section>
 </div>
 
-<section id="own" hidden><label class="check"><input type="checkbox" id="login"><span>Start with the computer</span></label><button id="quit">Quit the app</button><p>Closing this window does not stop the app. It stays in the taskbar.</p></section>
+<section id="own" hidden><label class="check"><input type="checkbox" id="login"><span>Start with the computer</span></label><button id="quit">Quit the app</button><p>Closing this window does not stop the app. It stays in the taskbar.</p>
+<label class="check"><input type="checkbox" id="daily"><span>Look for a new version once a day</span></label><button id="look">Look now</button><p id="version" role="status"></p></section>
 <p class="foot"><span lang="ar" dir="rtl">﴿ الَّذِينَ يَسْتَمِعُونَ الْقَوْلَ فَيَتَّبِعُونَ أَحْسَنَهُ ﴾</span><br><span>Those who listen to the word and follow the best of it. Quran 39:18</span></p>
 </main>
 <script>
@@ -100,7 +103,7 @@ const AR = {
   "Removes music. Keeps voices and other sounds. Everything is processed on the computer running this page.": "يزيل الموسيقى ويبقي الأصوات البشرية وسائر الأصوات. تتم المعالجة كلها على الحاسوب الذي يشغّل هذه الصفحة.",
   "This computer": "هذا الحاسوب", "Files": "الملفات", "Browser tab": "لسان المتصفح",
   "Options": "الخيارات", "Quality": "الجودة", "What to keep": "ما الذي يبقى", "Music left in": "ما يبقى من الموسيقى", "Delay": "التأخير",
-  "Light": "خفيفة", "for slower computers": "للأجهزة الأبطأ", "Normal": "عادية", "picks what fits": "تختار ما يناسب جهازك", "Middle": "متوسطة", "Strong": "قوية", "clearest voices": "أوضح الأصوات البشرية", "needs an extra file": "تحتاج ملفًا إضافيًا",
+  "Light": "خفيفة", "for slower computers": "للأجهزة الأبطأ", "Normal": "عادية", "picks what fits": "تختار ما يناسب جهازك", "Middle": "متوسطة", "Strong": "قوية", "clearest voices": "أوضح الأصوات البشرية", "needs one download": "تحتاج إلى تنزيل واحد",
   "Voices and sounds": "الأصوات كلها", "the usual choice": "الاختيار المعتاد", "Voices only": "البشرية فقط", "least music": "أقل موسيقى", "More sounds": "أصوات أكثر", "lets more music through": "تتسرب موسيقى أكثر", "No singing": "بلا غناء", "speech and sounds": "كلام وسائر الأصوات",
   "Strong keeps voices only.": "الجودة القوية تبقي الأصوات البشرية وحدها.",
   "Automatic": "تلقائي", "quick and clean": "سريع ونقي", "Quickest": "الأسرع", "a little more music": "موسيقى أكثر قليلًا", "less work": "عمل أقل للجهاز", "Half a second": "نصف ثانية", "1 second": "ثانية واحدة", "a little cleaner": "أنقى قليلًا", "2 seconds": "ثانيتان", "cleaner": "أنقى", "4 seconds": "أربع ثوانٍ", "cleanest": "الأنقى",
@@ -119,7 +122,19 @@ const AR = {
   "Pictures do not wait for the sound. For a video in the browser, use “Browser tab” above: there both stay together.": "الصورة لا تنتظر الصوت. ولمشاهدة فيديو في المتصفح استخدم «لسان المتصفح» في الأعلى، فهناك يبقيان متزامنين.",
   "Ready": "جاهز", "The music goes as soon as something plays.": "تُزال الموسيقى حالما يعمل أي صوت.", "Your Mac asks for permission": "جهازك يطلب إذنك",
   "Allow Mute Music to record system audio. If you see no question, turn it on in System Settings, Privacy & Security, Screen & System Audio Recording, then press the switch twice. Until then everything plays as usual.": "اسمح للبرنامج بتسجيل صوت النظام. وإن لم يظهر لك السؤال ففعّله من إعدادات النظام، الخصوصية والأمان، تسجيل الشاشة وصوت النظام، ثم اضغط المفتاح مرتين. وإلى ذلك الحين يعمل كل شيء كالمعتاد.",
-  "The strong model is not installed; the README explains how to get it.": "النموذج القوي غير مثبت، ويشرح ملف README طريقة الحصول عليه.",
+  "The strong model needs one download": "النموذج القوي يحتاج إلى تنزيل واحد", "Cleaning files needs ffmpeg": "تنقية الملفات تحتاج إلى ffmpeg",
+  "{0} MB from huggingface.co. It finds voices most clearly, and keeps nothing else. It needs a good graphics chip: the app checks that first, and then sets everything up by itself.": "{0} ميغابايت من huggingface.co. هو الأوضح في إظهار الأصوات البشرية، ولا يبقي غيرها. يحتاج إلى معالج رسومات جيد: يتحقق التطبيق من ذلك أولًا، ثم يُعدّ كل شيء بنفسه.",
+  "{0} MB from github.com, only once. ffmpeg reads and writes audio and video. It goes into this app's own folder.": "{0} ميغابايت من github.com، مرة واحدة فقط. يقرأ ffmpeg ملفات الصوت والفيديو ويكتبها، ويوضع في مجلد هذا التطبيق.",
+  "Download and set up": "نزّله وأعِدّه", "Not now": "ليس الآن", "Try again": "أعد المحاولة", "Close": "إغلاق", "Cancel": "إلغاء",
+  "Setting up the strong model": "إعداد النموذج القوي", "Setting up ffmpeg": "إعداد ffmpeg", "Updating Mute Music": "تحديث كتم الموسيقى",
+  "Downloading: {0} MB": "جارٍ التنزيل: {0} ميغابايت", "Checking what arrived…": "جارٍ التحقق مما وصل…", "Making the model's file…": "جارٍ إنشاء ملف النموذج…", "Setting it up…": "جارٍ الإعداد…",
+  "Installing the driver for the graphics chip. Your system may ask for your password.": "جارٍ تثبيت مشغّل معالج الرسومات. قد يطلب نظامك كلمة المرور.",
+  "The strong model is ready.": "النموذج القوي جاهز.", "Files can be cleaned now.": "يمكنك الآن تنقية الملفات.",
+  "Version {0} is here": "الإصدار {0} متاح", "Update now": "حدّث الآن", "Later": "لاحقًا",
+  "The app downloads it from github.com, checks it, and starts again by itself.": "ينزّله التطبيق من github.com ويتحقق منه ثم يعود إلى العمل من تلقاء نفسه.",
+  "Save your cleaned files first: they are removed then.": "احفظ ملفاتك المنقّاة أولًا، فهي تُحذف عندئذ.", "Your Mac may ask again for permission to record system audio.": "قد يطلب جهازك إذن تسجيل صوت النظام من جديد.",
+  "The new version starts as soon as your files are done.": "يبدأ الإصدار الجديد حالما تنتهي ملفاتك.", "The new version is starting…": "جارٍ تشغيل الإصدار الجديد…",
+  "Look for a new version once a day": "البحث عن إصدار جديد مرة في اليوم", "Look now": "ابحث الآن", "Version {0}": "الإصدار {0}", "Looking for a new version…": "جارٍ البحث عن إصدار جديد…", "This is the newest version.": "هذا أحدث إصدار.",
   "Right now": "الآن", "Nothing is playing.": "لا صوت الآن.", "until you hear it": "حتى تسمع الصوت", "Load": "الحمل", "under 70 % is good": "أقل من 70 % جيد", "too much for this computer": "أكثر من طاقة هذا الحاسوب",
   "Music taken out": "الموسيقى المزالة", "of the sound": "من الصوت", "Interruptions": "الانقطاعات", "since it was turned on": "منذ التشغيل",
   "Sound": "الصوت", "What stays": "ما يبقى", "line: ready, dashes: you hear it": "الخط: يجهز، المتقطع: تسمعه", "share of the time spent working": "نسبة الوقت الذي يعمل فيه", "heard after {0}": "يُسمع بعد {0}", "limit": "الحد",
@@ -163,6 +178,7 @@ function place(to, focus) {
   localStorage.place = to;
   for (const p of PLACES) { $(p).hidden = p != to; const b = $("go-" + p); b.setAttribute("aria-selected", p == to); b.tabIndex = p == to ? 0 : -1; if (focus && p == to) b.focus(); }
   for (const m of [now.computer, now.tab]) m.draw();
+  if (app) card();
 }
 const badge = (p, s) => { const i = $("go-" + p)?.querySelector("i"); if (i) put(i, s); };
 for (const p of PLACES) $("go-" + p).onclick = () => place(p);
@@ -184,22 +200,25 @@ function options(root, all, delay, changed) {
   const seg = (key, [title, list]) => `<fieldset class="seg" data-key="${key}"><legend>${title}</legend><div>${list.map(([v, b, s]) => `<label><input type="radio" name="${root.id}-${key}" value="${v}"><span><b>${b}</b><small>${s}</small></span></label>`).join("")}</div>${key == "sounds" ? '<p class="hint" hidden>Strong keeps voices only.</p>' : ""}</fieldset>`;
   root.innerHTML = `<h2>Options</h2>${seg("quality", CHOICES.quality)}${seg("sounds", CHOICES.sounds)}<details><summary>${delay ? "More options: delay, music left in" : "More options: music left in"}</summary>${delay ? seg(delay, CHOICES.delay) : ""}<label class="range">Music left in<input type="range" min="0" max="100" value="0"><output dir="ltr"></output></label></details>`;
   const range = root.querySelector("[type=range]"), sounds = root.querySelector("[data-key=sounds]");
+  let ready = true;
   const show = () => {
     for (const e of root.querySelectorAll("[type=radio]")) e.checked = all[e.closest("fieldset").dataset.key] == e.value;
     if (document.activeElement != range || range.value == all.keep) range.value = all.keep;
     range.nextSibling.textContent = all.keep + " %";
     sounds.disabled = all.quality == "strong"; sounds.querySelector(".hint").hidden = !sounds.disabled;
   };
-  root.onchange = e => { if (e.target != range) { const key = e.target.closest("fieldset").dataset.key; all[key] = e.target.value; show(); changed(key, true); } else changed("keep", true); };
+  root.onchange = e => { if (e.target != range) { const key = e.target.closest("fieldset").dataset.key; if (e.target.value == "strong" && !ready) { show(); return want("strong", me); } all[key] = e.target.value; show(); changed(key, true); } else changed("keep", true); };
   range.oninput = () => { all.keep = +range.value; range.nextSibling.textContent = all.keep + " %"; changed("keep", false); };
   for (const key of Object.keys(CHOICES)) { const k = key == "delay" ? delay : key; if (k && !CHOICES[key][1].some(([v]) => v == all[k])) all[k] = CHOICES[key][1][key == "quality" ? 1 : 0][0]; }
   show();
-  return {show, noStrong() {
-    const e = root.querySelector("[value=strong]"), s = e.nextSibling.querySelector("small");
-    e.disabled = true; e.parentNode.title = t("The strong model is not installed; the README explains how to get it.");
-    s.textContent = "needs an extra file"; translate(s);
-    if (all.quality == "strong") { all.quality = "normal"; show(); changed("quality", true); }
+  const quality = v => { all.quality = v; show(); changed("quality", true); };
+  // Whether the strong model is here.
+  const me = {show, quality, strong(is) {
+    const s = root.querySelector("[value=strong]").nextSibling.querySelector("small");
+    ready = is; s.textContent = is ? "clearest voices" : "needs one download"; translate(s);
+    if (!is && all.quality == "strong") quality("normal");
   }};
+  return me;
 }
 const remember = (name, all) => { try { const old = JSON.parse(localStorage[name] || "{}"); for (const k in all) if (typeof old[k] == typeof all[k]) all[k] = old[k]; } catch {} return all; };
 
@@ -334,7 +353,60 @@ function show(a) {
   put($("state"), t(head)); put($("note"), note || ""); $("note").className = a.state == "failed" ? "err" : "";
   badge("computer", a.state == "on" ? "●" : ""); $("c-now").hidden = a.state != "on";
   if (a.stats) now.computer.add(a.samples, a.stats.clock, a.stats);
+  if (version && a.version != version && !live && !uploads) return location.reload();
+  version ??= a.version;
+  if (strong != a.strong) {
+    strong = a.strong; for (const o of [myOptions, fileOptions, tabOptions]) o.strong(strong);
+    // For the whole computer the app does this itself, also without a window.
+    if (strong && wanted != myOptions) wanted?.quality("strong");
+    wanted = null;
+  }
+  card();
 }
+
+// ---- what is downloaded only when it is wanted, and new versions
+let version = null, strong = null, offer = null, wanted = null, working_on = null, ready = null, closed = null;
+const want = (what, by) => { offer = what; wanted = by; ready = null; card(); $("setup").scrollIntoView({block: "nearest"}); $("s-go").focus(); };
+const STEPS = {check: "Checking what arrived…", make: "Making the model's file…", drivers: "Installing the driver for the graphics chip. Your system may ask for your password."};
+const mb = v => Math.round(v / 1e6);
+// Shows the one thing that matters most: what is being set up, what did not work,
+// what was asked for, or what could be done.
+function card() {
+  const a = app, s = a.setup, one = s.what != "look" && s;
+  $("drop").hidden = !a.files; $("daily").checked = a.news;
+  put($("version"), t("Version {0}", a.version) + (s.what != "look" ? "" : s.busy ? ". " + t("Looking for a new version…") : s.error ? ". " + s.error : a.newer ? "" : ". " + t("This is the newest version.")));
+  $("look").disabled = s.busy;
+  if (one.busy) { working_on = s.what; closed = null; }
+  else if (working_on) {
+    if (s.ok && working_on != "update") { ready = working_on; setTimeout(() => ready = null, 8000); }
+    working_on = null;
+  }
+  const failed = one && !s.busy && s.error && closed != s.error, starts = one.ok && s.what == "update" && !s.busy;
+  const what = one.busy || failed || starts ? s.what : offer || ready || (!a.files && !$("files").hidden ? "files" : a.newer && localStorage.later != a.newer ? "update" : null);
+  $("setup").hidden = !what; if (!what) return;
+  const far = $("s-far"); let title, note, go = "", no = "";
+  if (one.busy) {
+    title = {strong: "Setting up the strong model", files: "Setting up ffmpeg", update: "Updating Mute Music"}[what];
+    note = s.step == "fetch" ? t("Downloading: {0} MB", mb(s.done) + " / " + mb(s.total)) : t(STEPS[s.step] || "Setting it up…");
+    if (!["swap", "drivers"].includes(s.step)) no = "Cancel";
+  } else if (failed) [title, note, go, no] = ["That did not work", s.error, "Try again", "Close"];
+  else if (starts) [title, note] = ["Updating Mute Music", t("The new version starts as soon as your files are done.")];
+  else if (!offer && ready) [title, note] = [ready == "strong" ? "The strong model is ready." : "Files can be cleaned now.", ""];
+  else if (what == "strong") [title, note, go, no] = ["The strong model needs one download", t("{0} MB from huggingface.co. It finds voices most clearly, and keeps nothing else. It needs a good graphics chip: the app checks that first, and then sets everything up by itself.", a.sizes[0]), "Download and set up", "Not now"];
+  else if (what == "files") [title, note, go] = ["Cleaning files needs ffmpeg", t("{0} MB from github.com, only once. ffmpeg reads and writes audio and video. It goes into this app's own folder.", a.sizes[1]), "Download and set up"];
+  else [title, note, go, no] = ["Version {0} is here", [t("The app downloads it from github.com, checks it, and starts again by itself."), $("jobs").children.length && t("Save your cleaned files first: they are removed then."), navigator.platform.startsWith("Mac") && t("Your Mac may ask again for permission to record system audio.")].filter(Boolean).join(" "), "Update now", "Later"];
+  put($("s-what"), t(title, a.newer)); put($("s-note"), note); $("s-note").className = failed ? "err" : "";
+  far.hidden = !one.busy; if (s.step == "fetch" || s.step == "make") far.value = s.done / s.total; else far.removeAttribute("value"); far.setAttribute("aria-label", t(title, a.newer));
+  for (const [b, w] of [[$("s-go"), go], [$("s-no"), no]]) { put(b, w && t(w)); b.hidden = !w; }
+  $("s-go").onclick = () => { offer = null; closed = null; tell("/get/" + what + (what == "strong" && (!wanted || wanted == myOptions) ? "?use=1" : "")).catch(wrong); };
+  $("s-no").onclick = () => {
+    if (one.busy) return tell("/get/stop").catch(wrong);
+    if (failed) closed = s.error; else if (what == "update") localStorage.later = a.newer;
+    offer = null; card();
+  };
+}
+$("look").onclick = () => { delete localStorage.later; tell("/get/look").catch(wrong); };
+$("daily").onchange = e => tell("?news=" + (e.target.checked ? 1 : 0)).catch(wrong);
 const wrong = e => { $("note").textContent = e.message; $("note").className = "err"; };
 $("power").onclick = () => tell("?on=" + (app.on ? 0 : 1)).catch(wrong);
 $("lang").onclick = () => { speak(lang == "ar" ? "en" : "ar"); if (app) tell("?lang=" + lang).catch(wrong); };
@@ -678,14 +750,20 @@ speak(lang);
   if (a.lang && a.lang != lang) speak(a.lang);
   show(a);
   if (!a.lang) tell("?lang=" + lang).catch(() => {});
-  if (!a.strong) for (const o of [myOptions, fileOptions, tabOptions]) o.noStrong();
+  // What the menu of the icon opened this window for.
+  if (location.hash == "#strong" && !a.strong) want("strong", myOptions);
+  if (location.hash == "#update") { delete localStorage.later; card(); }
+  if (location.hash) history.replaceState(null, "", "/");
   onlyWindow();
   // Files that an earlier window brought.
   for (const j of await (await call("GET", "api/jobs")).json()) { const me = row(j.name); me.id = j.id; me.follow(); }
   for (;;) {
     await new Promise(f => setTimeout(f, document.hidden ? 3000 : 700));
     if (!app) return;
-    await tell("?after=" + now.computer.last, "GET").catch(() => { if (app) put($("state"), t("The server did not answer properly.")); });
+    await tell("?after=" + now.computer.last, "GET").catch(() => {
+      if (app?.setup.what == "update" && app.setup.busy | app.setup.ok) put($("s-note"), t("The new version is starting…"));
+      else if (app) put($("state"), t("The server did not answer properly."));
+    });
   }
 })();
 </script>

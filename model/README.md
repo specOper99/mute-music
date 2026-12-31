@@ -67,10 +67,11 @@ To make the files as they were before the slimming (needs numpy and onnxruntime)
 ## The strong voice model (not included)
 
 `--strong` uses `MelBandRoformer.ckpt` by Kimberley Jensen, from
-<https://huggingface.co/KimberleyJSN/melbandroformer>. Everyone who wants it has
-to download it and turn it into `strong.bin` with `tools/export_strong.py`, which
-stores the numbers in half precision and changes nothing else. SHA-256 of the
-file it was tested with:
+<https://huggingface.co/KimberleyJSN/melbandroformer>. Everyone who wants it
+downloads it from there with `mute-music get strong` or in the app, which turns it
+into `strong.bin`: the numbers are stored in half precision, and nothing else changes.
+`tools/export_strong.py` makes the same file with PyTorch. SHA-256 of the only file
+that is accepted:
 
 * `87201f4d31afb5bc79993230fc49446918425574db48c01c405e44f365c7559e` MelBandRoformer.ckpt
 
