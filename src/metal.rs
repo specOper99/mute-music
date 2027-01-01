@@ -405,15 +405,26 @@ mod tests {
         let data: Vec<u16> = (0..m * k).map(|i| [0, 0x3c00, 0x4000][i * 7 % 3]).collect();
         let (a, b) = (g.load(&data).unwrap(), g.load(&data[..n * k]).unwrap());
         let c = g.buffer(2 * m * n, false).unwrap();
-        for (name, whole, tile) in [("matmul", false, 32), ("matmul32", true, 64)] {
+        let small: Vec<u16> = (0..96 * 64).map(|i| [0, 0x3c00, 0x4000][i * 7 % 3]).collect();
+        let other: Vec<u16> = (0..96 * 112).map(|i| [0, 0x3c00, 0x4000][i * 5 % 11 % 3]).collect();
+        let (x, y, z) = (g.load(&small).unwrap(), g.load(&other).unwrap(), g.buffer(2 * 80 * 112, true).unwrap());
+        for (name, whole, rows, cols) in [("matmul", false, 32, 32), ("matmul32", true, 64, 64), ("d_half", true, 64, 64), ("d_half42", true, 64, 32), ("d_half24", true, 32, 64), ("p_half", true, 32, 32), ("p_float", true, 32, 32)] {
             let p = match g.program(name.as_bytes(), whole) { Ok(p) => p, Err(e) => { println!("{name}: {e}"); continue } };
+            // 77 x 64 x 112, the same sum here.
+            let sizes = [77, 112, 64, 64, 112, 112, 0, 0, 0];
+            let tape = g.record(|r| r.run(p, &[x.at, y.at, z.at], &sizes, [112usize.div_ceil(cols), 77usize.div_ceil(rows), 1])).unwrap();
+            g.run(&tape).unwrap();
+            let bad = (0..77 * 112).filter(|i| {
+                let sum: usize = (0..64).map(|q| ((i / 112 * 64 + q) * 7 % 3) * ((q * 112 + i % 112) * 5 % 11 % 3)).sum();
+                let h = z.half()[*i];
+                let v = if h == 0 { 0.0 } else { (1.0 + (h & 1023) as f32 / 1024.0) * 2f32.powi((h >> 10) as i32 - 15) };
+                v != sum as f32
+            }).count();
+            let (m, n, k) = if std::env::var_os("SMALL").is_some() { (1920, 768, 384) } else { (m, n, k) };
             let sizes = [m, n, k, k, n, n, 0, 0, 0].map(|v| v as u32);
-            let tape = g.record(|r| (0..4).for_each(|_| { r.run(p, &[a.at, b.at, c.at], &sizes, [n.div_ceil(tile), m.div_ceil(tile), 1]); r.then() })).unwrap();
-            for _ in 0..3 {
-                let t = Instant::now();
-                let e = g.run(&tape);
-                println!("{name}: {:.1} ms {e:?}", t.elapsed().as_secs_f64() * 250.0);
-            }
+            let tape = g.record(|r| (0..4).for_each(|_| { r.run(p, &[a.at, b.at, c.at], &sizes, [n.div_ceil(cols), m.div_ceil(rows), 1]); r.then() })).unwrap();
+            let times: Vec<String> = (0..4).map(|_| { let t = Instant::now(); g.run(&tape).unwrap(); format!("{:.1}", t.elapsed().as_secs_f64() * 250.0) }).collect();
+            println!("{name}: {bad} wrong, ms {}", times.join(" "));
         }
     }
 }

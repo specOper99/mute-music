@@ -174,3 +174,129 @@ kernel void matmul32_(device const half *a [[buffer(0)]], device const half *b [
     simdgroup_barrier(mem_flags::mem_threadgroup);
     if (row + me < job.rows) for (uint i = 0; i < 32 && col + i < job.cols; i++) c[c0 + me * job.c_row + i] = half(room[me * 32 + i]);
 }
+
+kernel void d_half_(device const half *a [[buffer(0)]], device const half *b [[buffer(1)]], device half *c [[buffer(2)]], constant Product &job [[buffer(8)]],
+    uint3 group [[threadgroup_position_in_grid]], uint part [[simdgroup_index_in_threadgroup]], uint me [[thread_index_in_simdgroup]]) {
+    threadgroup float rooms[4][1024];
+    uint row = group.y * 64 + part / 2 * 32, col = group.x * 64 + part % 2 * 32, z = group.z;
+    if (row >= job.rows || col >= job.cols) return;
+    uint a0 = z * job.a_next + row * job.a_row, b0 = z * job.b_next + col, c0 = z * job.c_next + row * job.c_row + col;
+    uint nr = min(4u, (job.rows - row + 7) / 8), ns = min(4u, (job.cols - col) / 8), a_row = job.a_row, b_row = job.b_row, inner = job.inner;
+    simdgroup_float8x8 sum[4][4];
+    _Pragma("clang loop unroll(full)") for (uint r = 0; r < 4; r++) _Pragma("clang loop unroll(full)") for (uint s = 0; s < 4; s++) sum[r][s] = make_filled_simdgroup_matrix<float, 8>(0.0f);
+    for (uint k = 0; k < inner; k += 8) {
+        simdgroup_half8x8 w[4];
+        _Pragma("clang loop unroll(full)") for (uint s = 0; s < 4; s++) if (s < ns) simdgroup_load(w[s], b + b0 + k * b_row + s * 8, b_row);
+        _Pragma("clang loop unroll(full)") for (uint r = 0; r < 4; r++) if (r < nr) {
+            simdgroup_half8x8 v;
+            simdgroup_load(v, a + a0 + r * 8 * a_row + k, a_row);
+            _Pragma("clang loop unroll(full)") for (uint s = 0; s < 4; s++) if (s < ns) simdgroup_multiply_accumulate(sum[r][s], v, w[s], sum[r][s]);
+        }
+    }
+    threadgroup float *room = rooms[part];
+    _Pragma("clang loop unroll(full)") for (uint r = 0; r < 4; r++) _Pragma("clang loop unroll(full)") for (uint s = 0; s < 4; s++) simdgroup_store(sum[r][s], room + r * 256 + s * 8, 32);
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    if (row + me < job.rows && me < 32) for (uint i = 0; i < 32 && col + i < job.cols; i++) c[c0 + me * job.c_row + i] = half(room[me * 32 + i]);
+}
+kernel void d_half42_(device const half *a [[buffer(0)]], device const half *b [[buffer(1)]], device half *c [[buffer(2)]], constant Product &job [[buffer(8)]],
+    uint3 group [[threadgroup_position_in_grid]], uint part [[simdgroup_index_in_threadgroup]], uint me [[thread_index_in_simdgroup]]) {
+    threadgroup float rooms[4][512];
+    uint row = group.y * 64 + part / 2 * 32, col = group.x * 32 + part % 2 * 16, z = group.z;
+    if (row >= job.rows || col >= job.cols) return;
+    uint a0 = z * job.a_next + row * job.a_row, b0 = z * job.b_next + col, c0 = z * job.c_next + row * job.c_row + col;
+    uint nr = min(4u, (job.rows - row + 7) / 8), ns = min(2u, (job.cols - col) / 8), a_row = job.a_row, b_row = job.b_row, inner = job.inner;
+    simdgroup_float8x8 sum[4][2];
+    _Pragma("clang loop unroll(full)") for (uint r = 0; r < 4; r++) _Pragma("clang loop unroll(full)") for (uint s = 0; s < 2; s++) sum[r][s] = make_filled_simdgroup_matrix<float, 8>(0.0f);
+    for (uint k = 0; k < inner; k += 8) {
+        simdgroup_half8x8 w[2];
+        _Pragma("clang loop unroll(full)") for (uint s = 0; s < 2; s++) if (s < ns) simdgroup_load(w[s], b + b0 + k * b_row + s * 8, b_row);
+        _Pragma("clang loop unroll(full)") for (uint r = 0; r < 4; r++) if (r < nr) {
+            simdgroup_half8x8 v;
+            simdgroup_load(v, a + a0 + r * 8 * a_row + k, a_row);
+            _Pragma("clang loop unroll(full)") for (uint s = 0; s < 2; s++) if (s < ns) simdgroup_multiply_accumulate(sum[r][s], v, w[s], sum[r][s]);
+        }
+    }
+    threadgroup float *room = rooms[part];
+    _Pragma("clang loop unroll(full)") for (uint r = 0; r < 4; r++) _Pragma("clang loop unroll(full)") for (uint s = 0; s < 2; s++) simdgroup_store(sum[r][s], room + r * 128 + s * 8, 16);
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    if (row + me < job.rows && me < 32) for (uint i = 0; i < 16 && col + i < job.cols; i++) c[c0 + me * job.c_row + i] = half(room[me * 16 + i]);
+}
+kernel void d_half24_(device const half *a [[buffer(0)]], device const half *b [[buffer(1)]], device half *c [[buffer(2)]], constant Product &job [[buffer(8)]],
+    uint3 group [[threadgroup_position_in_grid]], uint part [[simdgroup_index_in_threadgroup]], uint me [[thread_index_in_simdgroup]]) {
+    threadgroup float rooms[4][512];
+    uint row = group.y * 32 + part / 2 * 16, col = group.x * 64 + part % 2 * 32, z = group.z;
+    if (row >= job.rows || col >= job.cols) return;
+    uint a0 = z * job.a_next + row * job.a_row, b0 = z * job.b_next + col, c0 = z * job.c_next + row * job.c_row + col;
+    uint nr = min(2u, (job.rows - row + 7) / 8), ns = min(4u, (job.cols - col) / 8), a_row = job.a_row, b_row = job.b_row, inner = job.inner;
+    simdgroup_float8x8 sum[2][4];
+    _Pragma("clang loop unroll(full)") for (uint r = 0; r < 2; r++) _Pragma("clang loop unroll(full)") for (uint s = 0; s < 4; s++) sum[r][s] = make_filled_simdgroup_matrix<float, 8>(0.0f);
+    for (uint k = 0; k < inner; k += 8) {
+        simdgroup_half8x8 w[4];
+        _Pragma("clang loop unroll(full)") for (uint s = 0; s < 4; s++) if (s < ns) simdgroup_load(w[s], b + b0 + k * b_row + s * 8, b_row);
+        _Pragma("clang loop unroll(full)") for (uint r = 0; r < 2; r++) if (r < nr) {
+            simdgroup_half8x8 v;
+            simdgroup_load(v, a + a0 + r * 8 * a_row + k, a_row);
+            _Pragma("clang loop unroll(full)") for (uint s = 0; s < 4; s++) if (s < ns) simdgroup_multiply_accumulate(sum[r][s], v, w[s], sum[r][s]);
+        }
+    }
+    threadgroup float *room = rooms[part];
+    _Pragma("clang loop unroll(full)") for (uint r = 0; r < 2; r++) _Pragma("clang loop unroll(full)") for (uint s = 0; s < 4; s++) simdgroup_store(sum[r][s], room + r * 256 + s * 8, 32);
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    if (row + me < job.rows && me < 16) for (uint i = 0; i < 32 && col + i < job.cols; i++) c[c0 + me * job.c_row + i] = half(room[me * 32 + i]);
+}
+kernel void p_half_(device const half *a [[buffer(0)]], device const half *b [[buffer(1)]], device half *c [[buffer(2)]], constant Product &job [[buffer(8)]],
+    uint3 group [[threadgroup_position_in_grid]], uint part [[simdgroup_index_in_threadgroup]], uint me [[thread_index_in_simdgroup]]) {
+    threadgroup half as[32 * 16], bs[16 * 32]; threadgroup float rooms[4][256];
+    uint row = group.y * 32, col = group.x * 32, z = group.z, all = part * 32 + me;
+    uint a0 = z * job.a_next + row * job.a_row, b0 = z * job.b_next + col, c0 = z * job.c_next + row * job.c_row + col;
+    uint nr = min(32u, job.rows - row), nc = min(32u, job.cols - col), a_row = job.a_row, b_row = job.b_row, inner = job.inner;
+    simdgroup_float8x8 sum[2][2];
+    _Pragma("clang loop unroll(full)") for (uint r = 0; r < 2; r++) _Pragma("clang loop unroll(full)") for (uint s = 0; s < 2; s++) sum[r][s] = make_filled_simdgroup_matrix<float, 8>(0.0f);
+    for (uint k = 0; k < inner; k += 16) {
+        _Pragma("clang loop unroll(full)") for (uint i = 0; i < 4; i++) {
+            uint t = all * 4 + i, r = t / 16, q = t % 16;
+            as[t] = r < nr ? half(a[a0 + r * a_row + k + q]) : half(0);
+            r = t / 32; q = t % 32;
+            bs[t] = q < nc ? half(b[b0 + (k + r) * b_row + q]) : half(0);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        _Pragma("clang loop unroll(full)") for (uint q = 0; q < 2; q++) {
+            simdgroup_half8x8 v[2], w[2];
+            _Pragma("clang loop unroll(full)") for (uint i = 0; i < 2; i++) { simdgroup_load(v[i], as + (part / 2 * 16 + i * 8) * 16 + q * 8, 16); simdgroup_load(w[i], bs + q * 8 * 32 + part % 2 * 16 + i * 8, 32); }
+            _Pragma("clang loop unroll(full)") for (uint r = 0; r < 2; r++) _Pragma("clang loop unroll(full)") for (uint s = 0; s < 2; s++) simdgroup_multiply_accumulate(sum[r][s], v[r], w[s], sum[r][s]);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    threadgroup float *room = rooms[part];
+    _Pragma("clang loop unroll(full)") for (uint r = 0; r < 2; r++) _Pragma("clang loop unroll(full)") for (uint s = 0; s < 2; s++) simdgroup_store(sum[r][s], room + r * 8 * 16 + s * 8, 16);
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    _Pragma("clang loop unroll(full)") for (uint i = 0; i < 8; i++) { uint t = me * 8 + i, r = part / 2 * 16 + t / 16, q = part % 2 * 16 + t % 16; if (r < nr && q < nc) c[c0 + r * job.c_row + q] = half(room[t]); }
+}
+kernel void p_float_(device const half *a [[buffer(0)]], device const half *b [[buffer(1)]], device half *c [[buffer(2)]], constant Product &job [[buffer(8)]],
+    uint3 group [[threadgroup_position_in_grid]], uint part [[simdgroup_index_in_threadgroup]], uint me [[thread_index_in_simdgroup]]) {
+    threadgroup float as[32 * 16], bs[16 * 32]; threadgroup float rooms[4][256];
+    uint row = group.y * 32, col = group.x * 32, z = group.z, all = part * 32 + me;
+    uint a0 = z * job.a_next + row * job.a_row, b0 = z * job.b_next + col, c0 = z * job.c_next + row * job.c_row + col;
+    uint nr = min(32u, job.rows - row), nc = min(32u, job.cols - col), a_row = job.a_row, b_row = job.b_row, inner = job.inner;
+    simdgroup_float8x8 sum[2][2];
+    _Pragma("clang loop unroll(full)") for (uint r = 0; r < 2; r++) _Pragma("clang loop unroll(full)") for (uint s = 0; s < 2; s++) sum[r][s] = make_filled_simdgroup_matrix<float, 8>(0.0f);
+    for (uint k = 0; k < inner; k += 16) {
+        _Pragma("clang loop unroll(full)") for (uint i = 0; i < 4; i++) {
+            uint t = all * 4 + i, r = t / 16, q = t % 16;
+            as[t] = r < nr ? float(a[a0 + r * a_row + k + q]) : float(0);
+            r = t / 32; q = t % 32;
+            bs[t] = q < nc ? float(b[b0 + (k + r) * b_row + q]) : float(0);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        _Pragma("clang loop unroll(full)") for (uint q = 0; q < 2; q++) {
+            simdgroup_float8x8 v[2], w[2];
+            _Pragma("clang loop unroll(full)") for (uint i = 0; i < 2; i++) { simdgroup_load(v[i], as + (part / 2 * 16 + i * 8) * 16 + q * 8, 16); simdgroup_load(w[i], bs + q * 8 * 32 + part % 2 * 16 + i * 8, 32); }
+            _Pragma("clang loop unroll(full)") for (uint r = 0; r < 2; r++) _Pragma("clang loop unroll(full)") for (uint s = 0; s < 2; s++) simdgroup_multiply_accumulate(sum[r][s], v[r], w[s], sum[r][s]);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    threadgroup float *room = rooms[part];
+    _Pragma("clang loop unroll(full)") for (uint r = 0; r < 2; r++) _Pragma("clang loop unroll(full)") for (uint s = 0; s < 2; s++) simdgroup_store(sum[r][s], room + r * 8 * 16 + s * 8, 16);
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    _Pragma("clang loop unroll(full)") for (uint i = 0; i < 8; i++) { uint t = me * 8 + i, r = part / 2 * 16 + t / 16, q = part % 2 * 16 + t % 16; if (r < nr && q < nc) c[c0 + r * job.c_row + q] = half(room[t]); }
+}
