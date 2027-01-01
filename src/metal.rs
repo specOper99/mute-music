@@ -95,7 +95,8 @@ pub struct Gpu {
     /// The work that was started and whose end nobody has seen yet.
     running: Vec<Id>,
     pub name: String,
-    /// Whether the chip has instructions for matrices; they add up in full precision.
+    /// Whether the chip's instructions for matrices are used; they add up in full
+    /// precision.
     pub matrix: Option<bool>,
 }
 
@@ -137,9 +138,12 @@ impl Gpu {
         if g.library.is_null() {
             return Err(format!("{}: macOS cannot prepare the programs: {}", g.name, reason(e)));
         }
-        // `MTLGPUFamilyApple7`, the M1, was the first with matrices of 8 x 8.
-        if send!(device, "supportsFamily:", 1007 => isize; i8) != 0 && g.multiplies_well() == Ok(true) {
+        // Chips without matrices refuse the program.
+        if g.multiplies_well() == Ok(true) && g.better_with_matrices() == Ok(true) {
             g.matrix = Some(true);
+        }
+        if g.running() {
+            return Err(format!("{}: it does not answer", g.name));
         }
         Ok(g)
     }
@@ -164,6 +168,28 @@ impl Gpu {
         [a, b, c].into_iter().for_each(|b| self.drop_buffer(b));
         self.drop_program(p);
         Ok(good)
+    }
+
+    /// Whether the chip's own matrices are faster, which its name does not tell.
+    fn better_with_matrices(&mut self) -> Result<bool, String> {
+        let (rows, cols, inner) = (1920, 1536, 384);
+        let [a, b, c] = [rows * inner, inner * cols, rows * cols].map(|n| self.buffer(2 * n, false));
+        let (a, b, c) = (a?, b?, c?);
+        let sizes = [rows, cols, inner, inner, cols, cols, 0, 0, 0].map(|v| v as u32);
+        let mut times = [Duration::MAX; 2];
+        for (best, (name, tile)) in times.iter_mut().zip([("matmul", 32), ("matmul32", 64)]) {
+            let p = self.program(name.as_bytes(), tile == 64)?;
+            let tape = self.record(|r| r.run(p, &[a.at, b.at, c.at], &sizes, [cols.div_ceil(tile), rows.div_ceil(tile), 1]))?;
+            // The chip may have to wake up first.
+            for _ in 0..4 {
+                let start = Instant::now();
+                self.run(&tape)?;
+                *best = start.elapsed().min(*best);
+            }
+            self.drop_program(p);
+        }
+        [a, b, c].into_iter().for_each(|b| self.drop_buffer(b));
+        Ok(times[1] < times[0])
     }
 
     /// Memory of `size` bytes, on the chip or, with `here`, where both can use it.

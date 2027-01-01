@@ -553,6 +553,8 @@ mod tests {
         let [norm, shares, heads, gather] = [load(code!("norm")), load(code!("shares")), load(code!("heads")), load(code!("gather"))];
         let mut matmuls = vec![(load(code!("matmul")), 32)];
         match g.matrix {
+            // Macs may have both and use the faster one.
+            _ if cfg!(target_os = "macos") => matmuls.extend(g.program(code!("matmul32"), true).ok().map(|p| (p, 64))),
             Some(true) => matmuls.push((g.program(code!("matmul32"), true).unwrap(), 64)),
             Some(false) => matmuls.push((g.program(code!("matmul16"), true).unwrap(), 64)),
             None => {}

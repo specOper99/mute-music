@@ -150,27 +150,30 @@ kernel void matmul_(device const half *a [[buffer(0)]], device const half *b [[b
         if (y + r < nr && x * 4 < nc) for (uint i = 0; i < 4; i++) c[c0 + (y + r) * job.c_row + x * 4 + i] = half(sum[r][i]);
 }
 
-// For chips with instructions for matrices of 8 x 8 (M1 and newer): four parts of
-// 32 threads, each makes 32 x 32 numbers of a tile of 64 x 64.
+// For chips that are faster with their instructions for matrices of 8 x 8: four parts
+// of 32 threads, each makes 32 x 32 numbers of a tile of 64 x 64. The loops over the
+// matrices must be written out by the compiler; otherwise this takes six times as long.
+#define EACH(i) _Pragma("clang loop unroll(full)") for (uint i = 0; i < 4; i++)
 kernel void matmul32_(device const half *a [[buffer(0)]], device const half *b [[buffer(1)]], device half *c [[buffer(2)]], constant Product &job [[buffer(8)]],
                       uint3 group [[threadgroup_position_in_grid]], uint part [[simdgroup_index_in_threadgroup]], uint me [[thread_index_in_simdgroup]]) {
     threadgroup float rooms[4][1024];
     uint row = group.y * 64 + part / 2 * 32, col = group.x * 64 + part % 2 * 32, z = group.z;
     if (row >= job.rows || col >= job.cols) return;
     uint a0 = z * job.a_next + row * job.a_row, b0 = z * job.b_next + col, c0 = z * job.c_next + row * job.c_row + col;
-    uint nr = min(4u, (job.rows - row + 7) / 8), ns = min(4u, (job.cols - col) / 8);
+    uint nr = min(4u, (job.rows - row + 7) / 8), ns = min(4u, (job.cols - col) / 8), a_row = job.a_row, b_row = job.b_row, inner = job.inner;
     simdgroup_float8x8 sum[4][4];
-    for (uint r = 0; r < 4; r++) for (uint s = 0; s < 4; s++) sum[r][s] = make_filled_simdgroup_matrix<float, 8>(0.0f);
-    for (uint k = 0; k < job.inner; k += 8) {
-        simdgroup_half8x8 v, w[4];
-        for (uint s = 0; s < ns; s++) simdgroup_load(w[s], b + b0 + k * job.b_row + s * 8, job.b_row);
-        for (uint r = 0; r < nr; r++) {
-            simdgroup_load(v, a + a0 + r * 8 * job.a_row + k, job.a_row);
-            for (uint s = 0; s < ns; s++) simdgroup_multiply_accumulate(sum[r][s], v, w[s], sum[r][s]);
+    EACH(r) EACH(s) sum[r][s] = make_filled_simdgroup_matrix<float, 8>(0.0f);
+    for (uint k = 0; k < inner; k += 8) {
+        simdgroup_half8x8 w[4];
+        EACH(s) if (s < ns) simdgroup_load(w[s], b + b0 + k * b_row + s * 8, b_row);
+        EACH(r) if (r < nr) {
+            simdgroup_half8x8 v;
+            simdgroup_load(v, a + a0 + r * 8 * a_row + k, a_row);
+            EACH(s) if (s < ns) simdgroup_multiply_accumulate(sum[r][s], v, w[s], sum[r][s]);
         }
     }
     threadgroup float *room = rooms[part];
-    for (uint r = 0; r < nr; r++) for (uint s = 0; s < ns; s++) simdgroup_store(sum[r][s], room + r * 256 + s * 8, 32);
+    EACH(r) EACH(s) simdgroup_store(sum[r][s], room + r * 256 + s * 8, 32);
     simdgroup_barrier(mem_flags::mem_threadgroup);
     if (row + me < job.rows) for (uint i = 0; i < 32 && col + i < job.cols; i++) c[c0 + me * job.c_row + i] = half(room[me * 32 + i]);
 }

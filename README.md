@@ -246,8 +246,7 @@ the choice "Voices only".
 You need:
 
 * a good graphics chip and about 1 GB of free memory. On Linux and Windows the chip
-  needs a Vulkan 1.3 driver; on a Mac nothing more, but only an M1 or newer has the
-  instructions that make it fast;
+  needs a Vulkan 1.3 driver;
 * the model, which is too large to be part of this program. Choose *Strong* in the
   app and press *Download and set up*, or run this once:
 
@@ -279,7 +278,8 @@ speech:
 On the graphics chip of an AMD Ryzen AI Max+ 395 (Radeon 8060S) one step takes
 0.18 s: 41 % of the time at the normal delay, 13 % with `--delay 2`. Files are
 cleaned at 10 times their playing speed. `mute-music bench --strong` shows this
-for your computer.
+for your computer. GitHub's virtual Macs take 1.2 s for a step, which is only just
+enough to listen live.
 
 ## How well it works
 
