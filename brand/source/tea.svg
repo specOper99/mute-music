@@ -1,0 +1,60 @@
+<svg id="tea-room" viewBox="0 0 1920 1080">
+<defs>
+<linearGradient id="tea-wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d4a45"></stop><stop offset="1" stop-color="#0a3b38"></stop></linearGradient>
+<linearGradient id="tea-dusk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b6a62"></stop><stop offset=".5" stop-color="#7aa08c"></stop><stop offset=".8" stop-color="#f3b191"></stop><stop offset="1" stop-color="#ffc9a6"></stop></linearGradient>
+<linearGradient id="tea-night" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#041c24"></stop><stop offset=".7" stop-color="#0d4650"></stop><stop offset="1" stop-color="#2c7a72"></stop></linearGradient>
+<radialGradient id="tea-warm"><stop offset="0" stop-color="#ffd9a0" stop-opacity=".75"></stop><stop offset=".35" stop-color="#ffb877" stop-opacity=".28"></stop><stop offset="1" stop-color="#ffb877" stop-opacity="0"></stop></radialGradient>
+<radialGradient id="tea-scr"><stop offset="0" stop-color="#ffe3c9" stop-opacity=".5"></stop><stop offset="1" stop-color="#ffe3c9" stop-opacity="0"></stop></radialGradient>
+<pattern id="tea-geo" width="120" height="120" patternUnits="userSpaceOnUse"><path d="M35 0 60 25 85 0M35 120 60 95 85 120M0 35 25 60 0 85M120 35 95 60 120 85M60 25 95 60 60 95 25 60Z" fill="none" stroke="#fff" stroke-width="2"></path></pattern>
+<clipPath id="tea-arch"><path d="M930 700V335C930 205 1080 150 1230 66C1380 150 1530 205 1530 335V700Z"></path></clipPath>
+</defs>
+<g id="tea-cam">
+<rect x="-700" y="-800" width="3600" height="2400" fill="url(#tea-wall)"></rect>
+<rect x="-700" y="-800" width="3600" height="2400" fill="url(#tea-geo)" opacity=".045"></rect>
+<path d="M906 724V330C906 188 1068 134 1230 38C1392 134 1554 188 1554 330V724Z" fill="#073330"></path>
+<g clip-path="url(#tea-arch)">
+<rect x="920" y="40" width="620" height="680" fill="url(#tea-dusk)"></rect>
+<g id="tea-nightsky" style="opacity: 1; visibility: visible;"><rect x="920" y="40" width="620" height="680" fill="url(#tea-night)"></rect><g id="tea-stars" fill="#fbeee0"><circle cx="1449.2140040897357" cy="411.3529484675382" r="2.6463019601374977" style="opacity: 0.241256;"></circle><circle cx="1513.7645500442886" cy="405.90812684735283" r="3.6816766997566446" style="opacity: 0.380797;"></circle><circle cx="959.6351162184146" cy="179.47842979621782" r="2.8986106649099384" style="opacity: 0.99957;"></circle><circle cx="1119.8697203085612" cy="269.8102726969046" r="2.7652182004385395" style="opacity: 0.345029;"></circle><circle cx="1307.5358617675374" cy="264.29907357742195" r="3.458998382370919" style="opacity: 0.271026;"></circle><circle cx="1428.4722257043177" cy="452.6060277591023" r="2.0544154317773065" style="opacity: 0.987159;"></circle><circle cx="1351.1616004481039" cy="385.64284782580216" r="2.7014320905553175" style="opacity: 0.465129;"></circle><circle cx="1385.7875423188307" cy="150.84709826332983" r="3.884256390243536" style="opacity: 0.183479;"></circle><circle cx="1185.787110015517" cy="220.02090290829074" r="3.794851379058673" style="opacity: 0.939925;"></circle><circle cx="1120.8920528591989" cy="128.4240085143756" r="1.8713757468620316" style="opacity: 0.591989;"></circle><circle cx="1023.5599082497356" cy="339.9531686377304" r="2.967652546140016" style="opacity: 0.125128;"></circle><circle cx="1306.7997557900526" cy="424.0652801364604" r="1.6571508563356474" style="opacity: 0.861629;"></circle><circle cx="1146.9730571776017" cy="221.33824144038954" r="2.561260266881436" style="opacity: 0.715505;"></circle><circle cx="1296.1835482285824" cy="173.43718308533425" r="2.8875090548914155" style="opacity: 0.100622;"></circle><circle cx="1250.8067892021063" cy="462.35598886181833" r="3.5870419310987924" style="opacity: 0.758509;"></circle><circle cx="1472.5993463667692" cy="459.2057139555254" r="2.40633349966447" style="opacity: 0.825837;"></circle><circle cx="1326.854557508159" cy="205.93323916065856" r="3.3369691246713042" style="opacity: 0.111913;"></circle><circle cx="1053.5107392173086" cy="420.60785303146986" r="2.0804248580447164" style="opacity: 0.63878;"></circle><circle cx="1499.2105130957862" cy="459.7989664893248" r="2.7055183301505163" style="opacity: 0.914196;"></circle><circle cx="1030.1626190191018" cy="99.03475350816734" r="2.7695439375238493" style="opacity: 0.158102;"></circle><circle cx="1450.0711882110045" cy="93.40366871969309" r="2.686020200283383" style="opacity: 0.511978;"></circle><circle cx="1073.9999634214473" cy="287.3334051659458" r="3.642597355201724" style="opacity: 0.973543;"></circle><circle cx="1014.1054554234142" cy="265.4542581451824" r="3.0115282885904886" style="opacity: 0.23551;"></circle><circle cx="986.2579769267177" cy="204.68683642106043" r="2.462368227762636" style="opacity: 0.388205;"></circle></g>
+<path d="M1444 262a52 52 0 1 0 30 84a44 44 0 0 1 -30 -84Z" fill="#fbeee0"></path></g>
+<g id="tea-city" fill="#145a53"><path d="M920 620Q1060 560 1230 600T1540 590V720H920Z" opacity=".45"></path>
+<path d="M968 720V372l-10-8v-14h12l4-26 14-44 14 44 4 26h12v14l-10 8V720Z"></path><path d="M1040 720V590C1020 540 1070 500 1106 470C1142 500 1192 540 1172 590V720Z"></path><path d="M1104 470V440" stroke="#145a53" stroke-width="5"></path>
+<path d="M1330 720V600C1316 560 1352 530 1380 506C1408 530 1444 560 1430 600V720Z"></path><path d="M1478 720V452l-8-6v-12h10l3-22 11-34 11 34 3 22h10v12l-8 6V720Z"></path><rect x="920" y="650" width="620" height="70"></rect></g>
+</g>
+<path d="M1230 66V700M930 400H1530" stroke="#073330" stroke-width="9" opacity=".0"></path>
+<rect x="890" y="700" width="680" height="26" rx="6" fill="#0f5f57"></rect>
+<!-- shelf -->
+<g id="tea-shelf" transform=""><rect x="1620" y="600" width="250" height="16" rx="4" fill="#8a5a3c"></rect>
+<g><rect x="1640" y="490" width="30" height="110" rx="3" fill="#e2734f"></rect><rect x="1674" y="474" width="36" height="126" rx="3" fill="#fbeee0"></rect><rect x="1682" y="496" width="20" height="5" fill="#0f766e"></rect><rect x="1714" y="498" width="26" height="102" rx="3" fill="#2a8c80"></rect><rect x="1752" y="486" width="32" height="116" rx="3" fill="#ffb596" transform="rotate(11 1768 600)"></rect></g></g>
+<!-- lantern -->
+<g id="tea-lamp" transform=""><circle id="tea-lampglow" cx="1745" cy="262" r="420" fill="url(#tea-warm)" style="opacity: 0.978602;"></circle>
+<path d="M1745 -700V176" stroke="#c98a55" stroke-width="5"></path>
+<path d="M1725 190Q1745 150 1765 190Z" fill="#c98a55"></path><path d="M1712 194H1778L1792 300 1768 336H1722L1698 300Z" fill="#c98a55"></path>
+<g id="tea-lampglass" fill="#ffe2ae"><path d="M1722 206H1740V322H1726L1710 298Z"></path><path d="M1750 206H1768L1780 298 1764 322H1750Z"></path></g><path d="M1733 336h24l-12 22Z" fill="#c98a55"></path></g>
+<!-- plant -->
+<g id="tea-plant" transform="translate(130 850)"><g id="tea-leaves" fill="#2a8c80" transform="rotate(-0.9502770999425725 0 -90)"><path d="M0-90C-60-150-90-210-70-270C-20-230 0-170 0-90Z"></path><path d="M4-90C10-190 50-240 100-260C110-190 70-130 4-90Z" fill="#1f7a6f"></path><path d="M0-90C-40-110-90-120-130-170C-70-180-20-150 0-90Z" fill="#1f7a6f"></path><path d="M4-88C50-120 90-120 130-160C80-180 30-150 4-88Z"></path></g><path d="M-52-100H56L42 6H-38Z" fill="#e0926f"></path><rect x="-60" y="-112" width="124" height="24" rx="6" fill="#eaa583"></rect></g>
+<circle id="tea-screenglow" cx="1230" cy="640" r="330" fill="url(#tea-scr)" style="opacity: 0.8;"></circle>
+<!-- him: no facial features -->
+<g id="tea-man" transform="translate(1230 850)"><g id="tea-torsoG" transform="translate(0 2.149039873441874) rotate(0)">
+<path d="M-172 30C-176-120-178-208-118-246C-82-266-40-270 0-270C40-270 82-266 118-246C178-208 176-120 172 30Z" fill="#fbeee0"></path>
+<path d="M-120 30C-124-110-116-200-92-256C-62-268-44-270-34-270L0-180 34-270C44-270 62-268 92-256C116-200 124-110 120 30Z" fill="#0f766e"></path><path d="M-34-272 0-176 34-272Z" fill="#f2dfca"></path><path d="M0-178V30" stroke="#0a5a54" stroke-width="5"></path>
+</g>
+<g id="tea-headG" transform="translate(0 0.14903987344187408) rotate(-7.12644695396881 0 -300)">
+<path d="M-34-330H34V-262Q0-232-34-262Z" fill="#c98a66"></path>
+<ellipse cx="-80" cy="-384" rx="15" ry="22" fill="#cf9069"></ellipse><ellipse cx="80" cy="-384" rx="15" ry="22" fill="#cf9069"></ellipse>
+<path d="M-78-410C-78-500 78-500 78-410V-370C78-310 40-284 0-284C-40-284-78-310-78-370Z" fill="#dda07b"></path>
+<path d="M-79-408C-74-372-62-362-46-358C-22-368 22-368 46-358C62-362 74-372 79-408C84-330 62-262 0-256C-62-262-84-330-79-408Z" fill="#33241f"></path>
+<path d="M-80-412C-84-430-82-440-80-446H80C82-440 84-430 80-412C40-426-40-426-80-412Z" fill="#33241f"></path>
+<path d="M-84-432C-92-524 92-524 84-432C40-448-40-448-84-432Z" fill="#fff7ec"></path><path d="M-84-432C-40-448 40-448 84-432L82-452C40-466-40-466-82-452Z" fill="#e2734f"></path><path d="M-60-486l14-12 14 12 14-16 14 16 14-16 14 16 14-12 14 12" fill="none" stroke="#e9cdb2" stroke-width="5"></path>
+</g>
+<g fill="none" stroke-linecap="round" stroke-linejoin="round"><path id="tea-armL" stroke="#e9d6c0" stroke-width="66" d="M-128 -219.85096012655814L-214 -196L-47.59789423839729 -307.5248155636273"></path><path id="tea-armL2" stroke="#fbeee0" stroke-width="58" d="M-128 -219.85096012655814L-214 -196L-47.59789423839729 -307.5248155636273"></path><path id="tea-armR" stroke="#e9d6c0" stroke-width="66" d="M128 -219.85096012655814L219.32909515017366 -100.85937899978039L115.31377798524306 -49.50946376052317"></path><path id="tea-armR2" stroke="#fbeee0" stroke-width="58" d="M128 -219.85096012655814L219.32909515017366 -100.85937899978039L115.31377798524306 -49.50946376052317"></path></g>
+<g id="tea-handL" transform="translate(-26 -322) rotate(56.1695019230829)"><ellipse rx="25" ry="33" fill="#dda07b"></ellipse><ellipse cx="17" cy="-10" rx="9" ry="19" fill="#cf9069" transform="rotate(28)"></ellipse></g>
+<g id="tea-handR" transform="translate(92 -38) rotate(243.72553032197516)"><ellipse rx="25" ry="33" fill="#dda07b"></ellipse><ellipse cx="-17" cy="-10" rx="9" ry="19" fill="#cf9069" transform="rotate(-28)"></ellipse></g>
+</g>
+<rect x="-700" y="850" width="3600" height="44" fill="#b9794f"></rect><rect x="-700" y="894" width="3600" height="700" fill="#8a5336"></rect><rect x="-700" y="894" width="3600" height="14" fill="#5e3623" opacity=".5"></rect>
+
+<ellipse cx="945" cy="857" rx="58" ry="10" fill="#fff7ec"></ellipse>
+<g id="tea-lid" transform="translate(1230 0) scale(1 1) translate(-1230 0)"><rect x="1052" y="636" width="356" height="222" rx="16" fill="#23302e"></rect><rect x="1052" y="636" width="356" height="222" rx="16" fill="none" stroke="#5f7f78" stroke-width="3"></rect><circle cx="1230" cy="747" r="17" fill="#3d524e"></circle></g><path d="M1016 856H1444L1430 874H1030Z" fill="#5f7f78"></path>
+<g id="tea-glass" transform="translate(1210 566) rotate(38 0 -40)"><path d="M-25-74C-20-44-34-34-22-4Q0 4 22-4C34-34 20-44 25-74Z" fill="#ffffff40"></path><path d="M-22-58C-19-42-32-33-21-5Q0 3 21-5C32-33 19-42 22-58Z" fill="#b5482a"></path><path d="M-25-74H25" stroke="#fff" stroke-width="3" opacity=".7"></path></g>
+<g id="tea-steam" fill="none" stroke="#fff7ec" stroke-width="6" stroke-linecap="round" style="opacity: 0;"><path d="M935 764L935.2450624433494 754L936.8246030533354 744L938.8185905456561 734L939.8221710202404 724L938.6648481579235 714L935.0840191604196 704L930.0323063270138 694L925.4417351996077 684L923.4956577328035 674" style="opacity: 0.637922;"></path><path d="M957 764L958.0589114793288 754L957.9249418079638 744L956.1317016537544 734L953.2238342488778 724L950.5934830686969 714L949.8729272447473 704L952.1344102542007 694L957.2506785266925 684L963.7249840003104 674" style="opacity: 0.684856;"></path></g>
+</g>
+</svg>
