@@ -5,5 +5,7 @@ __pycache__/
 *.pyc
 # made from the files next to them, see ad/README.md
 /ad/*.mp4
-/ad/assets/sound.wav
+/ad/assets/sound*.wav
+/ad/*ar.html
+/ad/tall.html
 /ad/.hyperframes

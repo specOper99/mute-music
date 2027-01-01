@@ -1,6 +1,7 @@
-"""Makes assets/sound.wav: clicks, air, paper and a quiet night. No music: no notes, chords or beat.
+"""Makes assets/sound.wav, or with "ar" the Arabic assets/sound-ar.wav: clicks, air, paper and a quiet night. No music: no notes, chords or beat.
 The narrator (assets/narration.mp3, words in narration.txt) was spoken by Higgs Audio (Boson AI)."""
 import subprocess
+import sys
 import numpy as np
 from scipy.signal import butter, sosfilt
 from scipy.io import wavfile
@@ -53,7 +54,11 @@ mix = np.tanh(mix * 2.8); mix *= 0.7 / np.abs(mix).max()
 # the narrator: (where the line is in the recording, where it goes in the ad, longest pause kept inside it)
 LINES = [(0.00, 5.89, 0.4, .45), (8.84, 11.56, 7.0, .4), (14.61, 15.75, 14.7, .4), (18.68, 19.73, 17.7, .4), (22.68, 25.97, 20.7, .5),
          (28.85, 29.63, 25.0, .4), (32.55, 35.29, 27.1, .55), (38.17, 46.04, 31.1, .36), (48.95, 53.36, 38.7, .55)]
-raw = subprocess.run(["ffmpeg", "-v", "error", "-i", "assets/narration.mp3", "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"], capture_output=True, check=True).stdout
+AR = "-ar" if "ar" in sys.argv[1:] else ""
+if AR:
+    LINES = [(0.00, 5.39, 0.4, .35), (8.32, 12.36, 6.9, .35), (15.30, 17.32, 14.5, .35), (20.02, 21.69, 17.5, .35), (24.40, 28.90, 20.0, .35),
+             (31.64, 32.78, 25.0, .35), (35.85, 39.10, 27.05, .3), (42.04, 49.48, 30.9, .3), (52.20, 57.10, 38.6, .35)]
+raw = subprocess.run(["ffmpeg", "-v", "error", "-i", f"assets/narration{AR}.mp3", "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"], capture_output=True, check=True).stdout
 talk = sosfilt(butter(2, 70, "high", fs=SR, output="sos"), np.frombuffer(raw, np.float32).astype(float))
 H = SR // 100
 voice = np.zeros(N)
@@ -76,4 +81,4 @@ voice *= 0.14 / np.sqrt((voice[loud] ** 2).mean()); voice = np.tanh(voice * 1.25
 k = int(.18 * SR); near = np.convolve(np.pad(np.abs(voice), (k, k)), np.ones(k) / k, "same")[k:-k]
 duck = 1 - 0.55 * np.clip(sosfilt(butter(1, 4, "low", fs=SR, output="sos"), near) / 0.03, 0, 1)  # the rest steps back while he speaks
 mix = mix * duck[:, None] + voice[:, None]; mix *= 0.85 / np.abs(mix).max()
-wavfile.write("assets/sound.wav", SR, (mix * 32767).astype(np.int16))
+wavfile.write(f"assets/sound{AR}.wav", SR, (mix * 32767).astype(np.int16))
