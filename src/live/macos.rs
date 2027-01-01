@@ -17,7 +17,7 @@ use mute_music::stream::{Frame, RATE};
 use std::ffi::{c_char, c_void};
 use std::os::fd::AsRawFd;
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -164,6 +164,51 @@ struct Io {
     down: Option<Resampler>,
     piece: Vec<Frame>,
     shared: Arc<Shared>,
+    /// The trial: never wait for another thread.
+    inbox: Arc<Inbox>,
+    trial: bool,
+    waiting: Vec<Frame>,
+    captured: u64,
+    times: Times,
+}
+
+/// Cleaned sound that the speakers have not taken over yet.
+#[derive(Default)]
+struct Inbox {
+    steps: Mutex<Vec<(Vec<Frame>, Vec<Frame>)>>,
+    gaps: AtomicU32,
+}
+
+/// When each turn came and how long it took.
+#[derive(Default)]
+struct Times {
+    first: Option<Instant>,
+    last: Option<Instant>,
+    input: f64,
+    output: f64,
+}
+
+/// Turns in which something was unusual, in millionths of a second: when, time since
+/// the one before, first lock, second lock, queue, playing, all, jump of the input and
+/// of the output in samples.
+static LOG: [[AtomicI64; 9]; 512] = [const { [const { AtomicI64::new(0) }; 9] }; 512];
+static LOGGED: AtomicUsize = AtomicUsize::new(0);
+/// Turns; longest time for each part; how often a lock took more than 0.1 ms.
+static MOST: [AtomicI64; 7] = [const { AtomicI64::new(0) }; 7];
+
+fn report() {
+    let (mut seen, mut next) = (0, Instant::now() + Duration::from_secs(5));
+    while !STOP.load(Relaxed) {
+        std::thread::sleep(Duration::from_millis(250));
+        while seen < LOGGED.load(Acquire).min(LOG.len()) {
+            println!("TURN {:?}", LOG[seen].each_ref().map(|v| v.load(Relaxed)));
+            seen += 1;
+        }
+        if Instant::now() > next {
+            println!("MOST {:?}", MOST.each_ref().map(|v| v.load(Relaxed)));
+            next += Duration::from_secs(5);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -178,7 +223,8 @@ struct Shared {
 }
 
 /// Called by macOS for every few hundred samples.
-unsafe extern "C" fn turn(_: u32, _: *const c_void, input: *const Buffers, _: *const c_void, output: *mut Buffers, _: *const c_void, with: *mut c_void) -> i32 {
+unsafe extern "C" fn turn(_: u32, _: *const c_void, input: *const Buffers, input_time: *const c_void, output: *mut Buffers, output_time: *const c_void, with: *mut c_void) -> i32 {
+    let began = Instant::now();
     let io = &mut *with.cast::<Io>();
     io.shared.turns.fetch_add(1, Relaxed);
     // The tap comes after what the device itself may record.
@@ -194,12 +240,21 @@ unsafe extern "C" fn turn(_: u32, _: *const c_void, input: *const Buffers, _: *c
         } else {
             io.piece.clear();
             io.piece.extend((0..n).map(frame));
-            match &mut io.down {
+            if io.trial {
+                let before = io.waiting.len();
+                match &mut io.down {
+                    Some(d) => d.run(&io.piece, 0.0, &mut io.waiting),
+                    None => io.waiting.extend_from_slice(&io.piece),
+                }
+                io.captured += (io.waiting.len() - before) as u64;
+                io.feed.offer(&mut io.waiting);
+            } else { match &mut io.down {
                 Some(d) => io.feed.push(|to| d.run(&io.piece, 0.0, to)),
                 None => io.feed.push(|to| to.extend_from_slice(&io.piece)),
-            }
+            } }
         }
     }
+    let pushed = Instant::now();
     let to: Vec<_> = Buffers::channels(output).collect();
     for &(p, step, n) in &to {
         (0..n).for_each(|i| *p.add(i * step) = 0.0);
@@ -207,16 +262,59 @@ unsafe extern "C" fn turn(_: u32, _: *const c_void, input: *const Buffers, _: *c
     if !open {
         return 0;
     }
-    let captured = io.feed.input.lock().unwrap().total;
+    let captured = if io.trial { io.captured } else { io.feed.input.lock().unwrap().total };
+    let looked = Instant::now();
+    // In the trial nobody else has it.
     let mut queue = io.queue.lock().unwrap();
+    if io.trial {
+        if let Ok(mut steps) = io.inbox.steps.try_lock() {
+            for (new, next) in steps.drain(..) {
+                queue.send(new, next, captured);
+            }
+        }
+        io.inbox.gaps.fetch_add(std::mem::take(&mut queue.gaps), Relaxed);
+    }
+    let got = Instant::now();
+    let mut samples = 0;
     match to[..] {
-        [(p, step, n)] => io.speaker.play(&mut queue, captured, n, |i, x| *p.add(i * step) = (x[0] + x[1]) / 2.0),
-        [l, r, ..] => io.speaker.play(&mut queue, captured, l.2.min(r.2), |i, x| {
-            *l.0.add(i * l.1) = x[0];
-            *r.0.add(i * r.1) = x[1];
-        }),
+        [(p, step, n)] => {
+            samples = n;
+            io.speaker.play(&mut queue, captured, n, |i, x| *p.add(i * step) = (x[0] + x[1]) / 2.0)
+        }
+        [l, r, ..] => {
+            samples = l.2.min(r.2);
+            io.speaker.play(&mut queue, captured, l.2.min(r.2), |i, x| {
+                *l.0.add(i * l.1) = x[0];
+                *r.0.add(i * r.1) = x[1];
+            })
+        }
         [] => {}
     }
+    let (played, t) = (Instant::now(), &mut io.times);
+    let us = |a: Instant, b: Instant| b.saturating_duration_since(a).as_micros() as i64;
+    // AudioTimeStamp begins with the place in samples.
+    let place = |p: *const c_void| if p.is_null() { 0.0 } else { *p.cast::<f64>() };
+    let (input, output) = (place(input_time), place(output_time));
+    if let (Some(first), Some(last)) = (t.first, t.last) {
+        let all = us(began, played);
+        let line = [us(first, began), us(last, began), us(began, pushed), us(pushed, looked), us(looked, got), us(got, played), all,
+            (input - t.input) as i64 - samples as i64, (output - t.output) as i64 - samples as i64];
+        MOST[0].fetch_add(1, Relaxed);
+        for (i, v) in line[2..7].iter().enumerate() {
+            MOST[i + 1].fetch_max(*v, Relaxed);
+        }
+        MOST[6].fetch_add((line[2] + line[3] + line[4] > 100) as i64, Relaxed);
+        if all > 2000 || line[1] > 1_600_000 * samples as i64 / 48000 || line[7] != 0 || line[8] != 0 {
+            let i = LOGGED.load(Relaxed);
+            if i < LOG.len() {
+                LOG[i].iter().zip(line).for_each(|(to, v)| to.store(v, Relaxed));
+                LOGGED.store(i + 1, Release);
+            }
+        }
+    } else {
+        t.first = Some(began);
+    }
+    (t.last, t.input, t.output) = (Some(began), input, output);
     0
 }
 
@@ -245,7 +343,7 @@ fn newer(name: &std::ffi::CStr) -> Res<*mut c_void> {
 }
 
 impl Tap {
-    fn new(speakers: u32, me: u32, feed: &Arc<Feed>, queue: &Arc<Mutex<Queue>>, shared: &Arc<Shared>) -> Res<Tap> {
+    fn new(speakers: u32, me: u32, feed: &Arc<Feed>, queue: &Arc<Mutex<Queue>>, inbox: &Arc<Inbox>, shared: &Arc<Shared>) -> Res<Tap> {
         let rate = sample_rate(speakers);
         let uid = string(speakers, UID).ok_or("the output device is gone")?;
         let mut t = Tap { tap: 0, description: null_mut(), both: 0, proc: null_mut(), io: null_mut(), speakers, rate };
@@ -303,6 +401,11 @@ impl Tap {
                     down: (!same).then(|| Resampler::new(rate, RATE as f64)),
                     piece: Vec::with_capacity(8192),
                     shared: shared.clone(),
+                    inbox: inbox.clone(),
+                    trial: trial(),
+                    waiting: Vec::with_capacity(RATE),
+                    captured: feed.input.lock().unwrap().total,
+                    times: Times::default(),
                 }));
                 check("use the output device", AudioDeviceCreateIOProcID(t.both, turn, t.io.cast(), &mut t.proc))?;
                 if own > 0 {
@@ -380,7 +483,7 @@ fn ask(shared: &Shared) {
 }
 
 /// Keeps a tap on the current speakers until live mode ends.
-fn keep(o: &Opts, feed: &Arc<Feed>, queue: &Arc<Mutex<Queue>>, shared: &Arc<Shared>, ready: impl Fn()) -> Res<()> {
+fn keep(o: &Opts, feed: &Arc<Feed>, queue: &Arc<Mutex<Queue>>, inbox: &Arc<Inbox>, shared: &Arc<Shared>, ready: impl Fn()) -> Res<()> {
     let own = std::process::id() as i32;
     // SAFETY: the property is one u32, found by the number of a process.
     let me = unsafe { get::<u32>(SYSTEM, PROCESS_OF, Some(own)) }.filter(|&p| p != 0);
@@ -401,7 +504,7 @@ fn keep(o: &Opts, feed: &Arc<Feed>, queue: &Arc<Mutex<Queue>>, shared: &Arc<Shar
             moved = Instant::now();
         }
         if tap.is_none() {
-            match now.and_then(|s| Tap::new(s, me, feed, queue, shared)) {
+            match now.and_then(|s| Tap::new(s, me, feed, queue, inbox, shared)) {
                 Ok(t) => (tap, moved, failures) = (Some(t), Instant::now(), 0),
                 // A device that was just connected may need a moment.
                 Err(e) if failures > 10 => return Err(e),
@@ -424,6 +527,10 @@ fn keep(o: &Opts, feed: &Arc<Feed>, queue: &Arc<Mutex<Queue>>, shared: &Arc<Shar
     Ok(())
 }
 
+fn trial() -> bool {
+    std::env::var_os("MUTE_TRIAL").is_some()
+}
+
 pub fn run(o: &Opts) -> Res<()> {
     newer(c"AudioHardwareCreateProcessTap")?;
     // Two at a time would silence each other.
@@ -442,16 +549,25 @@ pub fn run(o: &Opts) -> Res<()> {
     let feed = Arc::new(Feed::default());
     let queue = Arc::new(Mutex::new(Queue::default()));
     let shared = Arc::new(Shared::default());
-    let (o, f, q, s) = (o.clone(), feed.clone(), queue.clone(), shared.clone());
+    let inbox = Arc::new(Inbox::default());
+    std::thread::spawn(report);
+    let (o, f, q, s, b) = (o.clone(), feed.clone(), queue.clone(), shared.clone(), inbox.clone());
     let delay = work.saying("the picture of a video is not shifted");
     let tap = std::thread::spawn(move || {
-        if let Err(e) = keep(&o, &f, &q, &s, || println!("{delay}")) {
+        if let Err(e) = keep(&o, &f, &q, &b, &s, || println!("{delay}")) {
             f.end(e.to_string());
         }
     });
     std::thread::spawn(move || ask(&shared));
     let mut notes = Notes::new();
+    let (trial, mut count) = (trial(), Queue::default());
     let done = work.run(&feed, false, |out, next| {
+        if trial {
+            inbox.steps.lock().unwrap().push((out, next));
+            count.gaps += inbox.gaps.swap(0, Relaxed);
+            notes.look(&mut count);
+            return Ok(());
+        }
         let captured = feed.input.lock().unwrap().total;
         let mut queue = queue.lock().unwrap();
         queue.send(out, next, captured);

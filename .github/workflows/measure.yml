@@ -1,4 +1,4 @@
-# Who loses sound in live mode, the program or the computer? Only on this branch.
+# Why does the program lose sound on a Mac? Only on this branch.
 name: Measure
 
 on:
@@ -13,30 +13,27 @@ jobs:
   measure:
     name: ${{ matrix.on }} ${{ matrix.take }}
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 35
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
-        on: [windows-2025, windows-2022, macos-15, macos-26]
-        take: [1, 2, 3, 4]
-        exclude:
+        include:
           # No more than five Macs run at a time.
-          - { on: macos-15, take: 3 }
-          - { on: macos-15, take: 4 }
+          - { on: macos-15, take: 1 }
+          - { on: macos-15, take: 2 }
+          - { on: macos-26, take: 1 }
+          - { on: macos-26, take: 2 }
           - { on: macos-26, take: 3 }
-          - { on: macos-26, take: 4 }
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-      # The program that the last check used.
-      - uses: actions/download-artifact@v8
-        with:
-          name: ${{ startsWith(matrix.on, 'mac') && 'mute-music-macos' || 'mute-music-windows-x64' }}
-          path: out
-          run-id: 53146890207
-          github-token: ${{ github.token }}
+      - name: Build
+        run: |
+          MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --release --locked
+          mkdir -p out/mute-music
+          sh tools/mac_app.sh target/release/mute-music "out/mute-music/Mute Music.app"
 
       - name: Get a virtual sound card, ffmpeg and numpy
         run: |
@@ -48,10 +45,11 @@ jobs:
             sh tools/live_mac.sh card
             HOMEBREW_NO_AUTO_UPDATE=1 brew install -q ffmpeg
             python3 -m venv .venv && .venv/bin/pip install -q numpy sounddevice
-            tar -C out -xzf out/mute-music.tar.gz
           fi
 
       - name: Measure
+        env:
+          MINUTES: 25
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
             python tools/live_sound.py out/mute-music/mute-music who

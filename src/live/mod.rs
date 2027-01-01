@@ -242,6 +242,17 @@ impl Feed {
         self.more.notify_one();
     }
 
+    /// Like `push`, but never waits: what cannot be passed on now stays in `from`.
+    #[cfg(any(test, target_os = "macos"))]
+    fn offer(&self, from: &mut Vec<Frame>) {
+        if let Ok(mut q) = self.input.try_lock() {
+            q.total += from.len() as u64;
+            q.frames.append(from);
+            drop(q);
+            self.more.notify_one();
+        }
+    }
+
     /// If the speakers have less than `least` samples left, there may be a spare for
     /// them.
     #[cfg(any(test, target_os = "linux"))]

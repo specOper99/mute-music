@@ -131,8 +131,8 @@ def whole(record):
 
 
 class Live:
-    def __init__(self, *options):
-        self.p = subprocess.Popen([PROGRAM, "live", "--tied", *options], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    def __init__(self, *options, env=None):
+        self.p = subprocess.Popen([PROGRAM, "live", "--tied", *options], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.lines = []
         running.append(self.p)
         threading.Thread(target=self.listen, daemon=True).start()
@@ -493,9 +493,10 @@ def who(all_, words):
     path, n = write("noise.wav", x), 30
     end, turn = time.time() + 60 * float(os.environ.get("MINUTES", 15)), 0
     while time.time() < end:
-        kinds = [(app, busy) for app in (False, True) for busy in (False, True)]
+        kinds = [(trial, busy) for trial in (False, True) for busy in (False, False, True)]
         random.shuffle(kinds)
-        for app, busy in kinds:
+        for trial, busy in kinds:
+            app = True
             load = live = None
             on = [True]
 
@@ -514,7 +515,7 @@ def who(all_, words):
                 load.start()
             try:
                 if app:
-                    live = Live("--keep-music", "100", "--delay", "1")
+                    live = Live("--keep-music", "100", "--delay", "1", env={**os.environ, **({"MUTE_TRIAL": "1"} if trial else {})})
                     if not MAC:
                         live.wait("Delay")
                 with Player(path):
@@ -533,15 +534,18 @@ def who(all_, words):
 
                     t = threading.Thread(target=watch, daemon=True)
                     t.start()
+                    started = len(live.lines)
                     y = heard(n)
                     here[0] = False
+                    # To find the turns of the app that belong to this recording.
+                    ended = len(live.lines)
                     t.join()
                 found, faster = events(x, y[RATE // 2 :])
-                print("RESULT", json.dumps({"turn": turn, "app": app, "busy": busy, "rounds": len(rounds), "events": found, "faster": round(faster), "recorder": heard.lost, "late": sorted(late, key=lambda e: -e[1])[:6], "lates": len(late), "said": [s for s in live.lines if "busy" in s] if app else []}), flush=True)
+                print("RESULT", json.dumps({"turn": turn, "app": app, "trial": trial, "busy": busy, "rounds": len(rounds), "events": found, "faster": round(faster), "recorder": heard.lost, "late": sorted(late, key=lambda e: -e[1])[:6], "lates": len(late), "said": [s for s in live.lines if "busy" in s], "turns": [s[5:] for s in live.lines[started : ended + 2] if s.startswith("TURN")], "most": [s[5:] for s in live.lines if s.startswith("MOST")][-1:]}), flush=True)
                 if app:
                     live.stop()
             except (Exception, SystemExit) as e:
-                print("RESULT", json.dumps({"turn": turn, "app": app, "busy": busy, "error": f"{type(e).__name__}: {e}"}), flush=True)
+                print("RESULT", json.dumps({"turn": turn, "app": app, "trial": trial, "busy": busy, "error": f"{type(e).__name__}: {e}"}), flush=True)
             on[0] = False
             if load:
                 load.join()
