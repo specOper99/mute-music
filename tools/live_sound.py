@@ -215,16 +215,32 @@ def follow(x, y):
 
 
 def plain(all_, words):
-    """The same without live mode, on a busy computer: what jumps here is not its fault."""
+    """The same without live mode, on a busy computer: what is wrong here is not its
+    fault. Returns by how much the computer itself plays faster than it should."""
     busy = subprocess.Popen([PROGRAM, "clean", "--overwrite", "-o", at("busy.wav"), all_], stdout=subprocess.DEVNULL)
     running.append(busy)
-    with Player(all_):
-        time.sleep(2)
-        y = heard(8)[RATE:]
+
+    def record():
+        with Player(all_):
+            time.sleep(2)
+            return heard(8)[RATE:]
+
+    places = follow(read(all_), whole(record))
     busy.kill(), busy.wait()
-    found = jumps(follow(read(all_), y))
-    print(f"   without live mode: {len(found)} jumps", flush=True)
+    found = jumps(places)
+    (start, a), (end, b) = places[0], places[-1]
+    faster = (b - a - sum(ms for _, ms in found) / 1000) / (end - start)
+    print(f"   without live mode: {len(found)} jumps, {1e6 * faster:+.0f} millionths faster", flush=True)
     tell(found)
+    return faster
+
+
+def slower(y, faster):
+    """The sound at the speed it would have on a computer that is not too fast."""
+    t = 40 + np.arange(int((len(y) - 80) * (1 + faster)) - 80) / (1 + faster)
+    i, near = t.astype(int), np.arange(-31, 33)
+    off = (t - i)[:, None] - near
+    return (y[i[:, None] + near] * np.sinc(off) * np.cos(math.pi * off / 66) ** 2).sum(1)
 
 
 def say(ok, text):
@@ -276,15 +292,18 @@ def exact(all_, words):
             time.sleep(0.2)
         return y[RATE:]
 
+    def alike(y):
+        # In short pieces: on Windows the speed follows another clock, a little.
+        pieces = [y[i : i + RATE // 4] for i in range(0, 4 * RATE, RATE // 4)]
+        return float(np.median([like(x[k : k + len(p)], p) for p in pieces for k in [place(x, p)]]))
+
     # GitHub's computers pause now and then; what is wrong here would be so each time.
     for again in [True, False]:
         y = whole(record)
         first, last = place(x, y[: 2 * RATE]), place(x, y[-2 * RATE :]) - (len(y) - 2 * RATE)
         apart = 1000 * (last - first) / RATE
         z = y[: 2 * RATE]
-        # In short pieces: on Windows the speed follows another clock, a little.
-        pieces = [y[i : i + RATE // 4] for i in range(0, 4 * RATE, RATE // 4)]
-        quality = float(np.median([like(x[k : k + len(p)], p) for p in pieces for k in [place(x, p)]]))
+        quality = alike(y)
         louder = level(z) - level(x[first : first + len(z)])
         if abs(apart) < 3 and quality > 30 and abs(louder) < 0.3:
             break
@@ -293,10 +312,14 @@ def exact(all_, words):
         if again:
             # After a pause the speed is a little different until the delay is as before.
             time.sleep(40)
+    live.stop()
+    if quality <= 30:
+        # After a jump the virtual sound card may have another speed from then on. Only
+        # as much as it has without live mode is taken out.
+        quality = alike(slower(y, plain(all_, words)))
     say(abs(apart) < 3, f"nothing missing or doubled: {apart:.2f} ms apart")
     say(quality > 30, f"the same sound: what differs lies {quality:.1f} dB lower")
     say(abs(louder) < 0.3, f"as loud as before: {louder:+.2f} dB")
-    live.stop()
 
 
 def quick(all_, words):
