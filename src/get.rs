@@ -171,7 +171,7 @@ fn get_strong(say: &mut Say) -> Res<String> {
     // Nobody should download that much for nothing.
     let chip = strong::chip().or_else(|e| if drivers(say)? { strong::chip() } else { Err(e) });
     let hint = if cfg!(target_os = "macos") {
-        ". It does not work on Macs yet"
+        ""
     } else {
         ". If the graphics chip is not too old, the newest driver from its maker may help"
     };

@@ -245,7 +245,9 @@ the choice "Voices only".
 
 You need:
 
-* a good graphics chip with a Vulkan 1.3 driver and about 1 GB of free memory;
+* a good graphics chip and about 1 GB of free memory. On Linux and Windows the chip
+  needs a Vulkan 1.3 driver; on a Mac nothing more, but only an M1 or newer has the
+  instructions that make it fast;
 * the model, which is too large to be part of this program. Choose *Strong* in the
   app and press *Download and set up*, or run this once:
 
@@ -256,7 +258,7 @@ mute-music get strong
 It checks the graphics chip first. Then it downloads `MelBandRoformer.ckpt` (913 MB)
 from <https://huggingface.co/KimberleyJSN/melbandroformer> and makes a file of
 457 MB from it, for which it needs 1.4 GB of free space for a moment. If the download
-breaks off, the next try goes on from there. It does not work on Macs yet.
+breaks off, the next try goes on from there.
 
 If the graphics chip is late because something else keeps it busy, the usual voice
 models do that part, so the sound does not stop.
@@ -370,7 +372,7 @@ the model rests.
 
 * **By hand, on Linux with an x86-64 processor:** all modes and the app, with
   PipeWire 1.6 and WirePlumber, GNOME and Chrome. `--strong` ran on one AMD
-  graphics chip only.
+  graphics chip only, and on no real Mac yet.
 * **By GitHub's computers, on every change:** Linux, Windows and macOS, on PC and
   ARM processors. They build the program, compare the networks with the originals,
   clean files, use the web server, start and stop the app, and check that the
@@ -431,7 +433,7 @@ bits per number, which changes the scores for speech by less than 0.1 dB. Tests 
 | Path | Content |
 |---|---|
 | `src/voice.rs` | the voice networks and the one that keeps every sound but music |
-| `src/strong.rs`, `gpu.rs`, `shaders/` | the strong voice model and what runs it on a graphics chip, through Vulkan |
+| `src/strong.rs`, `gpu.rs`, `metal.rs`, `shaders/` | the strong voice model and what runs it on a graphics chip: through Vulkan, on Macs through Metal |
 | `src/net.rs` | the music network, for `--more-sounds` and `--remove-singing` |
 | `src/kernels.rs`, `pool.rs`, `fft.rs` | arithmetic and threads |
 | `src/weights.rs` | reading the compressed models |

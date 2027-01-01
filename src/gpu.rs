@@ -119,6 +119,7 @@ calls! {
     dispatch = "vkCmdDispatch"(usize, u32, u32, u32);
     barrier = "vkCmdPipelineBarrier"(usize, u32, u32, u32, u32, *const Barrier, u32, Ptr, u32, Ptr);
     copy = "vkCmdCopyBuffer"(usize, u64, u64, u32, *const Copy2);
+    fill = "vkCmdFillBuffer"(usize, u64, u64, u64, u32);
     submit = "vkQueueSubmit"(usize, u32, *const Submit, u64) -> i32;
     create_fence = "vkCreateFence"(usize, *const FenceInfo, Ptr, Out<u64>) -> i32;
     destroy_fence = "vkDestroyFence"(usize, u64, Ptr);
@@ -132,7 +133,7 @@ pub(crate) unsafe fn driver() -> Option<Ptr> {
         fn dlopen(name: *const c_char, how: i32) -> *mut c_void;
         fn dlsym(lib: *mut c_void, name: *const c_char) -> *mut c_void;
     }
-    let lib = [c"libvulkan.so.1", c"libvulkan.so", c"libvulkan.1.dylib", c"libMoltenVK.dylib"].into_iter().map(|n| dlopen(n.as_ptr(), 2)).find(|l| !l.is_null())?;
+    let lib = [c"libvulkan.so.1", c"libvulkan.so"].into_iter().map(|n| dlopen(n.as_ptr(), 2)).find(|l| !l.is_null())?;
     let p = dlsym(lib, c"vkGetInstanceProcAddr".as_ptr());
     (!p.is_null()).then_some(p as Ptr)
 }
@@ -522,6 +523,13 @@ impl Recorder<'_> {
         // Compute and copies, and at the end reading here.
         let b = Barrier { kind: 46, next: null(), from: 0x1040, to: 0x1000 | 0x60 | 0x800 | 0x2000 };
         unsafe { (self.gpu.vk.barrier)(self.c, 0x1800, 0x1800 | 0x4000, 0, 1, &b, 0, null(), 0, null()) }
+    }
+
+    /// Fills memory with zeros; what is in new memory is not known.
+    pub fn clear(&self, b: &Buffer) {
+        self.then();
+        unsafe { (self.gpu.vk.fill)(self.c, b.handle, 0, u64::MAX, 0) };
+        self.then();
     }
 
     pub fn copy(&self, from: &Buffer, to: &Buffer) {

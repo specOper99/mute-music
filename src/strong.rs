@@ -26,6 +26,20 @@ pub const WINDOW: usize = 303 * HOP;
 /// Every file of this model has the same size.
 const FILE: usize = 457_484_838;
 
+/// A program for the graphics chip: its code or, on Macs, its name.
+#[cfg(not(target_os = "macos"))]
+macro_rules! code {
+    ($name:literal) => {
+        include_bytes!(concat!("shaders/", $name, ".spv"))
+    };
+}
+#[cfg(target_os = "macos")]
+macro_rules! code {
+    ($name:literal) => {
+        $name.as_bytes()
+    };
+}
+
 fn wide(n: usize) -> usize {
     n.next_multiple_of(16)
 }
@@ -95,6 +109,7 @@ pub fn chip() -> Result<String, String> {
 }
 
 /// Whether anything is installed to use graphics chips with.
+#[cfg(target_os = "linux")]
 pub fn has_driver() -> bool {
     // SAFETY: only looks the library up.
     unsafe { crate::gpu::driver() }.is_some()
@@ -108,23 +123,23 @@ impl Strong {
         }
         let mut gpu = Gpu::new()?;
         let matmul = match gpu.matrix {
-            Some(true) => gpu.program(include_bytes!("shaders/matmul32.spv"), true),
-            Some(false) => gpu.program(include_bytes!("shaders/matmul16.spv"), true),
-            None => gpu.program(include_bytes!("shaders/matmul.spv"), false),
+            Some(true) => gpu.program(code!("matmul32"), true),
+            Some(false) => gpu.program(code!("matmul16"), true),
+            None => gpu.program(code!("matmul"), false),
         }?;
         let load = |code: &[u8]| gpu.program(code, false);
         let p = Programs {
             matmul,
             tile: if gpu.matrix.is_some() { 64 } else { 32 },
-            bias: load(include_bytes!("shaders/bias.spv"))?,
-            add: load(include_bytes!("shaders/add.spv"))?,
-            gelu: load(include_bytes!("shaders/gelu.spv"))?,
-            tanh: load(include_bytes!("shaders/tanh.spv"))?,
-            norm: load(include_bytes!("shaders/norm.spv"))?,
-            heads: load(include_bytes!("shaders/heads.spv"))?,
-            shares: load(include_bytes!("shaders/shares.spv"))?,
-            gather: load(include_bytes!("shaders/gather.spv"))?,
-            glu: load(include_bytes!("shaders/glu.spv"))?,
+            bias: load(code!("bias"))?,
+            add: load(code!("add"))?,
+            gelu: load(code!("gelu"))?,
+            tanh: load(code!("tanh"))?,
+            norm: load(code!("norm"))?,
+            heads: load(code!("heads"))?,
+            shares: load(code!("shares"))?,
+            gather: load(code!("gather"))?,
+            glu: load(code!("glu"))?,
         };
 
         let mut w = Weights::parse(file);
@@ -308,6 +323,11 @@ impl Strong {
         let near = room(long * self.out_row)?;
         // The chip works on its own memory; what goes in and out is copied.
         let (far, near) = (on_chip.iter().position(|b| b.at == far).unwrap(), on_chip.iter().position(|b| b.at == near).unwrap());
+        // Matrices are a little larger than what is used of them. The rest counts with
+        // a factor of 0, which is nothing only if no "not a number" is there.
+        let clear = self.gpu.record(|r| on_chip.iter().for_each(|b| r.clear(b)))?;
+        self.gpu.run(&clear)?;
+        self.gpu.drop_tape(clear);
         on_chip.push(turns);
         let (p, w, bands) = (&self.p, &self.weights, &self.bands);
         let (row, out_row) = (self.row, self.out_row);
@@ -518,6 +538,137 @@ mod tests {
             assert_eq!(to_half(-from_half(h)), h | 0x8000);
         }
         assert_eq!((to_half(1.0), to_half(0.1), to_half(1e9)), (0x3c00, 0x2e66, 0x7bff));
+    }
+
+    /// Every program for the chip gives what the same sums give here.
+    #[test]
+    fn programs() {
+        let Ok(mut g) = Gpu::new() else {
+            eprintln!("no graphics chip: not tested");
+            return;
+        };
+        println!("{} (matrices {:?})", g.name, g.matrix);
+        let load = |code: &[u8]| g.program(code, false).unwrap();
+        let [bias, add, gelu, tanh, glu] = [load(code!("bias")), load(code!("add")), load(code!("gelu")), load(code!("tanh")), load(code!("glu"))];
+        let [norm, shares, heads, gather] = [load(code!("norm")), load(code!("shares")), load(code!("heads")), load(code!("gather"))];
+        let mut matmuls = vec![(load(code!("matmul")), 32)];
+        match g.matrix {
+            Some(true) => matmuls.push((g.program(code!("matmul32"), true).unwrap(), 64)),
+            Some(false) => matmuls.push((g.program(code!("matmul16"), true).unwrap(), 64)),
+            None => {}
+        }
+
+        // Runs a program on `memory` and gives back what is there afterwards.
+        let mut ask = |p: Program, memory: &[&[f32]], sizes: &[usize], groups: [usize; 3]| -> Vec<Vec<f32>> {
+            let there: Vec<Buffer> = memory.iter().map(|m| g.load(&m.iter().map(|&v| to_half(v)).collect::<Vec<_>>()).unwrap()).collect();
+            let here: Vec<Buffer> = memory.iter().map(|m| g.buffer(2 * m.len(), true).unwrap()).collect();
+            let at: Vec<u64> = there.iter().map(|b| b.at).collect();
+            let sizes: Vec<u32> = sizes.iter().map(|&s| s as u32).collect();
+            let work = |r: &Recorder| {
+                r.run(p, &at, &sizes, groups);
+                r.then();
+                there.iter().zip(&here).for_each(|(a, b)| r.copy(a, b));
+            };
+            let tape = g.record(work).unwrap();
+            g.run(&tape).unwrap();
+            g.drop_tape(tape);
+            let got = here.iter().zip(memory).map(|(b, m)| b.half()[..m.len()].iter().map(|&h| from_half(h)).collect()).collect();
+            there.into_iter().chain(here).for_each(|b| g.drop_buffer(b));
+            got
+        };
+        let mut seed = 1u32;
+        // Numbers between -3 and 3 that half precision can hold.
+        let mut some = |n: usize| -> Vec<f32> {
+            let mut next = || {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed >> 8) as f32 / (1 << 23) as f32 - 1.0
+            };
+            (0..n).map(|_| from_half(to_half(3.0 * next()))).collect()
+        };
+        let same = |name: &str, got: &[f32], want: &[f32]| {
+            assert_eq!(got.len(), want.len());
+            for (i, (a, b)) in got.iter().zip(want).enumerate() {
+                assert!((a - b).abs() <= 3e-3 * (1.0 + b.abs()), "{name}, number {i}: {a}, not {b}");
+            }
+        };
+        let gate = |v: f32| 1.0 / (1.0 + (-v).exp());
+
+        // Rows are longer than what is used of them; that stays as it is.
+        let (rows, cols, wide_row) = (5usize, 150usize, 160);
+        let (a, b) = (some(rows * wide_row), some(rows * wide_row));
+        let groups = [rows, cols.div_ceil(64), 1];
+        let each = |f: &dyn Fn(usize, usize, f32) -> f32| -> Vec<f32> {
+            a.iter().enumerate().map(|(i, &v)| if i % wide_row < cols { f(i / wide_row, i % wide_row, v) } else { v }).collect()
+        };
+        let erf = |x: f64| -> f64 { (0..2000).map(|i| (-(x * (i as f64 + 0.5) / 2000.0).powi(2)).exp()).sum::<f64>() * x / 2000.0 * std::f64::consts::FRAC_2_SQRT_PI };
+        let curve = |v: f32| (v as f64 * (0.5 + 0.5 * erf(v as f64 * std::f64::consts::FRAC_1_SQRT_2))) as f32;
+        let sizes = [rows, cols, wide_row, wide_row];
+        same("bias", &ask(bias, &[&a, &b], &sizes, groups)[0], &each(&|_, c, v| v + b[c]));
+        same("add", &ask(add, &[&a, &b], &sizes, groups)[0], &each(&|r, c, v| v + b[r * wide_row + c]));
+        same("gelu", &ask(gelu, &[&a, &b], &sizes, groups)[0], &each(&|_, c, v| curve(v + b[c])));
+        same("tanh", &ask(tanh, &[&a, &b], &sizes, groups)[0], &each(&|_, c, v| (v + b[c]).tanh()));
+        let half = cols / 2;
+        let want: Vec<f32> = b.iter().enumerate().map(|(i, &v)| if i % wide_row < half { a[i] * gate(a[i + half]) } else { v }).collect();
+        same("glu", &ask(glu, &[&a, &b], &[rows, half, wide_row, wide_row], [rows, half.div_ceil(64), 1])[1], &want);
+
+        let g1 = some(cols);
+        let size = |r: usize| a[r * wide_row..][..cols].iter().map(|v| v * v).sum::<f32>().sqrt();
+        let want: Vec<f32> = b.iter().enumerate().map(|(i, &v)| if i % wide_row < cols { a[i] / size(i / wide_row) * (cols as f32).sqrt() * g1[i % wide_row] } else { v }).collect();
+        same("norm", &ask(norm, &[&a, &b, &g1], &sizes, [rows, 1, 1])[1], &want);
+
+        let (batch, places, n) = (3, 75, 80);
+        let x = some(batch * n * n);
+        let want: Vec<f32> = (0..x.len())
+            .map(|i| {
+                let row = &x[i / n * n..][..places];
+                if i / n % n >= places { x[i] } else if i % n >= places { 0.0 } else { x[i].exp() / row.iter().map(|v| v.exp()).sum::<f32>() }
+            })
+            .collect();
+        same("shares", &ask(shares, &[&x], &[batch, places, n], [places, batch, 1])[0], &want);
+
+        let (sequences, places, n) = (2, 19, 32);
+        for steps in [[1, sequences], [places, 1]] {
+            let rows = sequences * places;
+            let (all, turns, empty) = (some(rows * 1536), some(places * HEAD), vec![0.0; sequences * HEADS * n * HEAD]);
+            let sizes = [sequences, places, n, steps[0], steps[1]];
+            let got = ask(heads, &[&all, &turns, &empty, &empty, &empty], &sizes, [sequences, places, HEADS / 2]);
+            let (mut q, mut k, mut v) = (empty.clone(), empty.clone(), empty.clone());
+            let (answers, gates, nothing) = (some(empty.len()), some(rows * 16), vec![0.0; rows * HEADS * HEAD]);
+            let mut together = nothing.clone();
+            for (s, p, h, j) in (0..sequences * places * HEADS * HEAD).map(|i| (i / HEAD / HEADS / places, i / HEAD / HEADS % places, i / HEAD % HEADS, i % HEAD)) {
+                let row = s * steps[0] + p * steps[1];
+                let from = &all[row * 1536 + h * HEAD..];
+                let (c, d) = (turns[p * HEAD + j / 2 * 2], turns[p * HEAD + j / 2 * 2 + 1]);
+                let turned = |x: &[f32]| if j % 2 == 0 { x[j] * c - x[j + 1] * d } else { x[j] * c + x[j - 1] * d };
+                let (to, place) = ((s * HEADS + h) * HEAD * n, p * HEAD + j);
+                q[to + place] = turned(from) / 8.0;
+                k[to + j * n + p] = turned(&from[512..]);
+                v[to + place] = from[1024 + j];
+                together[row * 512 + h * HEAD + j] = answers[to + place] * gate(gates[row * 16 + h]);
+            }
+            for (name, got, want) in [("questions", &got[2], &q), ("keys", &got[3], &k), ("values", &got[4], &v)] {
+                same(name, got, want);
+            }
+            same("gather", &ask(gather, &[&answers, &gates, &nothing], &sizes, [sequences, places, HEADS])[2], &together);
+        }
+
+        // Fewer rows than a full tile, rows longer than needed, several at once.
+        for (rows, cols, inner, batch) in [(77usize, 80usize, 48, 1), (16, 16, 16, 3), (130, 144, 64, 2), (5, 32, 400, 1)] {
+            let tall = wide(rows);
+            let (a_row, b_row, c_row) = (inner + 16, cols + 32, cols + 16);
+            let (a, b) = (some(batch * tall * a_row), some(batch * inner * b_row));
+            let mut want = vec![0.0f32; batch * tall * c_row];
+            for (z, r, c) in (0..batch * rows * cols).map(|i| (i / cols / rows, i / cols % rows, i % cols)) {
+                want[(z * tall + r) * c_row + c] = (0..inner).map(|k| a[(z * tall + r) * a_row + k] * b[(z * inner + k) * b_row + c]).sum();
+            }
+            for &(p, tile) in &matmuls {
+                let sizes = [rows, cols, inner, a_row, b_row, c_row, tall * a_row, inner * b_row, tall * c_row];
+                let mut got = ask(p, &[&a, &b, &vec![0.0; want.len()]], &sizes, [cols.div_ceil(tile), rows.div_ceil(tile), batch]).remove(2);
+                // What comes after the last row may be written, but is never used.
+                (0..batch).for_each(|z| got[(z * tall + rows) * c_row..(z + 1) * tall * c_row].fill(0.0));
+                same(&format!("product of {rows} x {inner} x {cols} in tiles of {tile}"), &got, &want);
+            }
+        }
     }
 
     /// Needs the model's file in `STRONG`, and sound (f32, stereo) in `STRONG_IN`;
