@@ -10,3 +10,8 @@ __pycache__/
 /ad/*ar.html
 /ad/tall.html
 /ad/.hyperframes
+# packed from, or tried out for, the files next to them
+/brand/*.zip
+/brand/logo-*.png
+/brand/source/ideas.js
+/brand/source/colours.js
