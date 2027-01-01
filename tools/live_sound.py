@@ -209,19 +209,25 @@ def tell(found):
 
 
 def follow(x, y):
-    """Where each half second of y is in x, less where it should be."""
+    """Where the middle of each half second of y is in x, less where it should be."""
     # By its start: all of it is nowhere if the speed is a little different.
     i, half = place(x, y[: 2 * RATE]), RATE // 2
-    out = []
-    for k in range(0, len(y) - half, half):
+    n, t, out = 1 << (4 * half).bit_length(), np.arange(half), []
+    for k in range(0, len(y) - half + 1, half):
         near = min(max(i + k - half, 0), len(x) - 3 * half)
-        out.append((k / RATE, (near + place(x[near : near + 3 * half], y[k : k + half]) - k) / RATE))
+        X, best = np.fft.rfft(x[near : near + 3 * half], n), (0, 0)
+        # At the speed at which it is found best; otherwise a fast piece is nowhere.
+        for speed in np.linspace(-0.002, 0.002, 9):
+            piece = np.interp(half / 2 + (t - half / 2) / (1 + speed), t, y[k : k + half])
+            c = np.abs(np.fft.irfft(X * np.conj(np.fft.rfft(piece, n)), n)[: 2 * half])
+            best = max(best, (float(c.max()), int(np.argmax(c))))
+        out.append((k / RATE, (near + best[1] - k) / RATE))
     return out
 
 
 def plain(all_, words):
     """The same without live mode, on a busy computer: what is wrong here is not its
-    fault. Returns by how much the computer itself plays faster than it should."""
+    fault."""
     busy = subprocess.Popen([PROGRAM, "clean", "--overwrite", "-o", at("busy.wav"), all_], stdout=subprocess.DEVNULL)
     running.append(busy)
 
@@ -237,12 +243,34 @@ def plain(all_, words):
     faster = (b - a - sum(ms for _, ms in found) / 1000) / (end - start)
     print(f"   without live mode: {len(found)} jumps, {1e6 * faster:+.0f} millionths faster", flush=True)
     tell(found)
-    return faster
 
 
-def slower(y, faster):
-    """The sound at the speed it would have on a computer that is not too fast."""
-    t = 40 + np.arange(int((len(y) - 80) * (1 + faster)) - 80) / (1 + faster)
+# Where speakers and recording have clocks of their own, live mode plays up to this much
+# faster or slower to keep its delay, which nobody hears. On a Mac it never does.
+SPEED = 0.0001 if MAC else 0.002
+
+
+def steady(places):
+    """The speed of the sound, as its share above the usual one at the start and how that
+    changes each second, and how many ms are missing (+) or too much (-) besides."""
+    t, p = np.array(places).T
+    step, middle = np.diff(p) / np.diff(t), (t[1:] + t[:-1]) / 2
+    # Where it jumps is not its speed.
+    usual = np.median(step)
+    near = np.abs(step - usual) < 0.001
+    change, start = np.polyfit(middle[near], step[near], 1) if near.sum() > 6 else (0.0, usual)
+    # A little more, because it is not measured exactly.
+    if max(abs(usual), abs(start), abs(start + change * t[-1])) > 1.1 * SPEED:
+        change = start = 0.0
+    return start, change, 1000 * (p[-1] - p[0] - start * (t[-1] - t[0]) - change * (t[-1] ** 2 - t[0] ** 2) / 2)
+
+
+def even(y, start, change):
+    """The sound y at the usual speed, if it has the one that `steady` found."""
+    n = np.arange(len(y)) / RATE
+    # Where each moment is in y.
+    t = np.interp(n, n + start * n + change * n**2 / 2, n) * RATE
+    t = t[(t > 40) & (t < len(y) - 40)]
     i, near = t.astype(int), np.arange(-31, 33)
     off = (t - i)[:, None] - near
     return (y[i[:, None] + near] * np.sinc(off) * np.cos(math.pi * off / 66) ** 2).sum(1)
@@ -304,23 +332,17 @@ def exact(all_, words):
 
     for tries in range(1, TRIES + 1):
         y = whole(record)
-        first, last = place(x, y[: 2 * RATE]), place(x, y[-2 * RATE :]) - (len(y) - 2 * RATE)
-        apart = 1000 * (last - first) / RATE
-        z = y[: 2 * RATE]
-        quality = alike(y)
+        places = follow(x, y)
+        start, change, apart = steady(places)
+        quality = alike(even(y, start, change))
+        z, first = y[: 2 * RATE], round(places[0][1] * RATE)
         louder = level(z) - level(x[first : first + len(z)])
+        fastest = max(start, start + change * len(y) / RATE, key=abs)
         if abs(apart) < 3 and quality > 30 and abs(louder) < 0.3:
             break
-        way = [1000 * b for _, b in follow(x, y)]
-        print(f"   {apart:.2f} ms apart, what differs lies {quality:.1f} dB lower, {louder:+.2f} dB; each half second, in ms:", *(f"{b - way[0]:.2f}" for b in way), flush=True)
-        if tries < TRIES and not MAC:
-            # After a pause the speed is a little different until the delay is as before.
-            time.sleep(40)
+        print(f"   {apart:.2f} ms apart, what differs lies {quality:.1f} dB lower, {louder:+.2f} dB; each half second, in ms:", *(f"{1000 * (b - places[0][1]):.2f}" for _, b in places), flush=True)
     live.stop()
-    if quality <= 30:
-        # After a jump the virtual sound card may have another speed from then on. Only
-        # as much as it has without live mode is taken out.
-        quality = alike(slower(y, plain(all_, words)))
+    print(f"   live mode plays at most {1e6 * fastest:+.0f} millionths faster", flush=True)
     say(abs(apart) < 3, f"nothing missing or doubled: {apart:.2f} ms apart (try {tries} of {TRIES})")
     say(quality > 30, f"the same sound: what differs lies {quality:.1f} dB lower")
     say(abs(louder) < 0.3, f"as loud as before: {louder:+.2f} dB")
