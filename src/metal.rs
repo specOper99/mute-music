@@ -388,3 +388,32 @@ impl Recorder<'_> {
         self.steps.borrow_mut().push(Step::Copy { from: from.handle, to: to.handle, size: from.size.min(to.size) });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Why the fast program is used or not, and how fast both are.
+    #[test]
+    fn families() {
+        let mut g = Gpu::new().unwrap();
+        for f in [1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010, 2001, 2002, 3001, 3002, 3003, 5001, 5002] {
+            print!("{f}:{} ", unsafe { send!(g.device, "supportsFamily:", f => isize; i8) });
+        }
+        println!("\nfast program: {:?}", g.multiplies_well());
+        let (m, n, k) = (19200usize, 1536usize, 384usize);
+        let data: Vec<u16> = (0..m * k).map(|i| [0, 0x3c00, 0x4000][i * 7 % 3]).collect();
+        let (a, b) = (g.load(&data).unwrap(), g.load(&data[..n * k]).unwrap());
+        let c = g.buffer(2 * m * n, false).unwrap();
+        for (name, whole, tile) in [("matmul", false, 32), ("matmul32", true, 64)] {
+            let p = match g.program(name.as_bytes(), whole) { Ok(p) => p, Err(e) => { println!("{name}: {e}"); continue } };
+            let sizes = [m, n, k, k, n, n, 0, 0, 0].map(|v| v as u32);
+            let tape = g.record(|r| (0..4).for_each(|_| { r.run(p, &[a.at, b.at, c.at], &sizes, [n.div_ceil(tile), m.div_ceil(tile), 1]); r.then() })).unwrap();
+            for _ in 0..3 {
+                let t = Instant::now();
+                let e = g.run(&tape);
+                println!("{name}: {:.1} ms {e:?}", t.elapsed().as_secs_f64() * 250.0);
+            }
+        }
+    }
+}
