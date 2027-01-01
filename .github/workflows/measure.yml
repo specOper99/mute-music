@@ -49,7 +49,7 @@ jobs:
 
       - name: Measure
         env:
-          MINUTES: 25
+          MINUTES: 28
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
             python tools/live_sound.py out/mute-music/mute-music who

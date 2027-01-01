@@ -85,6 +85,8 @@ const SAMPLE_RATE: &[u8; 4] = b"nsrt";
 const STREAMS: &[u8; 4] = b"stm#";
 const STREAMS_USED: &[u8; 4] = b"suse";
 const DESCRIPTION: &[u8; 4] = b"tdsc";
+const BUFFER: &[u8; 4] = b"fsiz";
+const BUFFER_RANGE: &[u8; 4] = b"fsz#";
 const SILENCE_WHILE_TAPPED: isize = 2;
 
 fn at(what: &[u8; 4], scope: &[u8; 4]) -> Address {
@@ -407,6 +409,14 @@ impl Tap {
                     captured: feed.input.lock().unwrap().total,
                     times: Times::default(),
                 }));
+                if std::env::var_os("MUTE_BIG").is_some() {
+                    // Time for a computer that is late: 40 ms instead of 10.
+                    let range = get::<[f64; 2]>(t.both, BUFFER_RANGE, None).unwrap_or([0.0, 0.0]);
+                    let want = ((rate * 0.04) as u32).next_multiple_of(256).clamp(range[0] as u32, (range[1] as u32).max(range[0] as u32));
+                    let status = AudioObjectSetPropertyData(t.both, &at(BUFFER, b"glob"), 0, null(), 4, (&want as *const u32).cast());
+                    println!("BUFFER range {range:?}, asked for {want}, status {status}");
+                }
+                println!("BUFFER of {:?} samples", get::<u32>(t.both, BUFFER, None));
                 check("use the output device", AudioDeviceCreateIOProcID(t.both, turn, t.io.cast(), &mut t.proc))?;
                 if own > 0 {
                     // Leaves the microphone of a headset alone: opening it would also
