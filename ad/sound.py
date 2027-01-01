@@ -56,8 +56,8 @@ LINES = [(0.00, 5.89, 0.4, .45), (8.84, 11.56, 7.0, .4), (14.61, 15.75, 14.7, .4
          (28.85, 29.63, 25.0, .4), (32.55, 35.29, 27.1, .55), (38.17, 46.04, 31.1, .36), (48.95, 53.36, 38.7, .55)]
 AR = "-ar" if "ar" in sys.argv[1:] else ""
 if AR:
-    LINES = [(0.00, 5.39, 0.4, .35), (8.32, 12.36, 6.9, .35), (15.30, 17.32, 14.5, .35), (20.02, 21.69, 17.5, .35), (24.40, 28.90, 20.0, .35),
-             (31.64, 32.78, 25.0, .35), (35.85, 39.10, 27.05, .3), (42.04, 49.48, 30.9, .3), (52.20, 57.10, 38.6, .35)]
+    LINES = [(0.08, 5.60, 0.4, .35), (8.50, 12.83, 6.9, .35), (15.76, 17.58, 14.5, .35), (20.48, 22.13, 17.5, .35), (25.10, 30.43, 19.7, .25),
+             (33.45, 34.69, 25.1, .35), (37.65, 40.91, 27.05, .3), (43.85, 51.66, 30.9, .3), (54.65, 58.84, 38.6, .35)]
 raw = subprocess.run(["ffmpeg", "-v", "error", "-i", f"assets/narration{AR}.mp3", "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"], capture_output=True, check=True).stdout
 talk = sosfilt(butter(2, 70, "high", fs=SR, output="sos"), np.frombuffer(raw, np.float32).astype(float))
 H = SR // 100
@@ -79,6 +79,6 @@ for a, b, at, longest in LINES:
 loud = np.abs(voice) > 0.01
 voice *= 0.14 / np.sqrt((voice[loud] ** 2).mean()); voice = np.tanh(voice * 1.25) / 1.25
 k = int(.18 * SR); near = np.convolve(np.pad(np.abs(voice), (k, k)), np.ones(k) / k, "same")[k:-k]
-duck = 1 - 0.55 * np.clip(sosfilt(butter(1, 4, "low", fs=SR, output="sos"), near) / 0.03, 0, 1)  # the rest steps back while he speaks
+duck = 1 - (0.85 if AR else 0.55) * np.clip(sosfilt(butter(1, 4, "low", fs=SR, output="sos"), near) / 0.03, 0, 1)  # the rest steps back while he speaks
 mix = mix * duck[:, None] + voice[:, None]; mix *= 0.85 / np.abs(mix).max()
 wavfile.write(f"assets/sound{AR}.wav", SR, (mix * 32767).astype(np.int16))
