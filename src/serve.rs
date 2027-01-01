@@ -455,7 +455,7 @@ impl Server {
                 j.begun = Some(Instant::now());
             });
             self.tell(Some((name.clone(), 0.0)));
-            media::clean(&self.engine, cfg, self.step, &src, &dst, info.video, &cancel, |s| {
+            media::clean(&self.engine, cfg, self.step, &src, &dst, &info, &cancel, |s| {
                 let part = if info.seconds > 0.0 { (s / info.seconds).min(1.0) } else { 0.0 };
                 self.update(id, |j| j.progress = part);
                 self.tell(Some((name.clone(), part)));

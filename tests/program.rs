@@ -74,6 +74,35 @@ fn cleans_files_and_protects_existing_ones() {
     assert_eq!(left.len(), 4, "leftover files: {left:?}");
 }
 
+/// The loudness (root mean square) of the first channel, as it is in the file.
+fn loudness(path: &Path, channels: usize) -> f64 {
+    let o = Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(path).args(["-f", "f32le", "-"]).output().unwrap();
+    assert!(o.status.success(), "{o:?}");
+    let first = o.stdout.chunks_exact(4 * channels).map(|b| f32::from_le_bytes(b[..4].try_into().unwrap()) as f64);
+    let (n, sum) = first.fold((0, 0.0), |(n, sum), v| (n + 1, sum + v * v));
+    (sum / n as f64).sqrt()
+}
+
+#[test]
+fn copies_are_as_loud_as_the_original() {
+    if !have_ffmpeg() {
+        return;
+    }
+    let d = temp("loudness");
+    for (name, channels) in [("one", 1), ("two", 2)] {
+        // Nearly as loud as a file can be, so that raising it too far shows.
+        let (src, dst) = (d.join(format!("{name}.wav")), d.join(format!("{name}.nomusic.wav")));
+        let tone = vec!["0.95*sin(440*2*PI*t)"; channels].join("|");
+        let tone = format!("aevalsrc={tone}:s=44100:d=3");
+        assert!(Command::new("ffmpeg").args(["-v", "error", "-f", "lavfi", "-i", &tone]).arg(&src).status().unwrap().success());
+        // With all of the music left in, the copy has to be the same.
+        let o = Command::new(EXE).args(["clean", "--keep-music", "100"]).arg(&src).output().unwrap();
+        assert!(o.status.success(), "{o:?}");
+        let change = 20.0 * (loudness(&dst, 2) / loudness(&src, channels)).log10();
+        assert!(change.abs() < 0.1, "{name}: {change:.2} dB");
+    }
+}
+
 struct Server(Child, String);
 
 impl Drop for Server {

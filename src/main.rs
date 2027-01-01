@@ -169,7 +169,7 @@ fn clean_one(engine: &Engine, o: &Opts, src: &Path) -> Res<()> {
     let show = io::stderr().is_terminal();
     let mut done = 0.0;
     let never = std::sync::atomic::AtomicBool::new(false);
-    media::clean(engine, o.cfg, o.step, src, &dst, info.video, &never, |s| {
+    media::clean(engine, o.cfg, o.step, src, &dst, &info, &never, |s| {
         done = s;
         if show && info.seconds > 0.0 {
             eprint!("\r{:3.0} %  {:.1}x speed ", (s / info.seconds * 100.0).min(100.0), s / start.elapsed().as_secs_f64());

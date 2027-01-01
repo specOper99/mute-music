@@ -45,11 +45,13 @@ fn input(c: &mut Command, path: &Path) {
 pub struct Info {
     pub seconds: f64,
     pub video: bool,
+    /// Whether the sound has a single channel.
+    mono: bool,
 }
 
 pub fn probe(path: &Path) -> Res<Info> {
     let mut c = tool("ffprobe");
-    c.args(["-show_entries", "format=duration:stream=codec_type:stream_disposition=attached_pic", "-of", "flat"]);
+    c.args(["-show_entries", "format=duration:stream=codec_type,channels:stream_disposition=attached_pic", "-of", "flat"]);
     input(&mut c, path);
     let o = c.output().map_err(|e| format!("cannot run ffprobe ({e}). Cleaning files needs ffmpeg; get it with: mute-music get files"))?;
     let t = String::from_utf8_lossy(&o.stdout);
@@ -60,12 +62,11 @@ pub fn probe(path: &Path) -> Res<Info> {
     let value = |key: &str| t.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('=').map(|v| v.trim_matches('"')));
     let stream = |i: usize, k: &str| value(&format!("streams.stream.{i}.{k}"));
     let kinds = || (0..64).map_while(|i| stream(i, "codec_type").map(|k| (i, k)));
-    if !kinds().any(|(_, k)| k == "audio") {
-        return Err("this file has no sound".into());
-    }
+    let (sound, _) = kinds().find(|(_, k)| *k == "audio").ok_or("this file has no sound")?;
     Ok(Info {
         seconds: value("format.duration").and_then(|v| v.parse().ok()).unwrap_or(0.0),
         video: kinds().any(|(i, k)| k == "video" && stream(i, "disposition.attached_pic") != Some("1")),
+        mono: stream(sound, "channels") == Some("1"),
     })
 }
 
@@ -96,14 +97,18 @@ fn audio_codec(out: &Path) -> &'static [&'static str] {
 /// Writes a copy of `src` without music. The picture is copied untouched.
 /// `progress` gets the seconds done; setting `cancel` stops early.
 pub fn clean(
-    e: &Engine, cfg: Config, step: usize, src: &Path, dst: &Path, video: bool, cancel: &AtomicBool,
+    e: &Engine, cfg: Config, step: usize, src: &Path, dst: &Path, info: &Info, cancel: &AtomicBool,
     mut progress: impl FnMut(f64),
 ) -> Res<()> {
     let need = |e| format!("cannot run ffmpeg ({e}). Cleaning files needs it; get it with: mute-music get files");
     let mut c = tool("ffmpeg");
     input(&mut c, src);
     // Fill gaps, so sound that starts late or has holes stays in sync.
-    c.args(["-map", "0:a:0", "-af", "aresample=44100:async=1:first_pts=0", "-ac", "2", "-f", "f32le", "-"]);
+    let fill = "aresample=44100:async=1:first_pts=0";
+    // ffmpeg makes a single channel 3 dB quieter when it puts it on two, so
+    // raise it by as much before. The samples are floats: nothing is cut off.
+    let sound = if info.mono { format!("{fill},volume=sqrt(2):precision=float") } else { fill.into() };
+    c.args(["-map", "0:a:0", "-af", &sound, "-ac", "2", "-f", "f32le", "-"]);
     let mut dec = c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(need)?;
 
     // Work under a temporary name, so a half-written file is never mistaken
@@ -116,7 +121,7 @@ pub fn clean(
     c.args(["-f", "f32le", "-ar", "44100", "-ac", "2", "-i", "pipe:0"]).stdin(Stdio::piped());
     input(&mut c, src);
     c.args(["-map", "0:a", "-map_metadata", "1"]);
-    if video {
+    if info.video {
         c.args(["-map", "1:V", "-c:v", "copy"]);
         if dst.extension().is_some_and(|e| e == "mkv") {
             c.args(["-map", "1:s?", "-c:s", "copy"]);
