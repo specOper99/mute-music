@@ -428,10 +428,134 @@ def closed(all_, words):
         usual(all_, f"opened again after live mode {how}")
 
 
+def noise(seconds):
+    """A sound in which every moment can be told from all others."""
+    n = seconds * RATE
+    f = np.fft.rfftfreq(n, 1 / RATE)
+    x = np.fft.irfft(np.fft.rfft(np.random.default_rng(7).normal(size=n)) * ((f > 100) & (f < 3000)), n)
+    return x * 0.3 / np.abs(x).max()
+
+
+def events(x, y):
+    """What is wrong in y, a recording of x: (second, ms missing (+) or too much (-), ms
+    that are damaged) for each place, and by how many millionths it is too fast."""
+    part, near = RATE // 40, RATE // 5
+    X = np.concatenate([[0], np.cumsum(x**2)])
+
+    def find(k, around, near=near):
+        """The place of a piece of y, less where it is in y, and how alike they are."""
+        a = max(around + k - near, 0)
+        b = min(around + k + part + near, len(x))
+        if b - a < 2 * part:
+            return 0, 0.0
+        n, p = 1 << (b - a + part).bit_length(), y[k : k + part]
+        c = np.fft.irfft(np.fft.rfft(x[a:b], n) * np.conj(np.fft.rfft(p, n)), n)[: b - a - part]
+        size = np.sqrt(np.maximum(X[a + part : b] - X[a : b - part], 1e-9) * max(np.dot(p, p), 1e-9))
+        i = int(np.argmax(c / size))
+        return a + i - k, float((c / size)[i])
+
+    # Where it starts, by the first short piece that fits.
+    for start in range(0, len(y) - part, RATE // 2):
+        offset = place(x, y[start : start + 2 * part]) - start
+        if find(start, offset)[1] > 0.95:
+            break
+    else:
+        return None, 0
+    good, lost = [], 0
+    for k in range(start, len(y) - part, part):
+        # After a long break it may be far away.
+        at_, alike = find(k, offset, near if lost < 10 or lost % 10 else 10 * RATE)
+        lost += 1
+        if alike > 0.95:
+            offset, lost = at_, 0
+            good.append((k, at_))
+    found, slope = [], []
+    if start:
+        found.append((0, 0, 1000 * start // RATE))
+    for (k, a), (l, b) in zip(good, good[1:]):
+        # Two neighbours may differ a little where the speed does.
+        if l - k > part or abs(b - a) > RATE // 2000:
+            found.append((round(l / RATE, 2), round(1000 * (b - a) / RATE, 2), round(1000 * (l - k - part) / RATE)))
+        else:
+            slope.append(b - a)
+    rest = len(y) - good[-1][0] - part
+    if rest > 2 * part:
+        found.append((round(good[-1][0] / RATE, 2), 0, round(1000 * rest / RATE)))
+    return found, 1e6 * sum(slope) / max(part * len(slope), 1)
+
+
+def who(all_, words):
+    """Who loses the sound? Records the same sound in turn with and without live mode,
+    on a quiet and on a busy computer, and says what is wrong in each recording."""
+    import random
+
+    x = noise(150)
+    path, n = write("noise.wav", x), 30
+    end, turn = time.time() + 60 * float(os.environ.get("MINUTES", 15)), 0
+    while time.time() < end:
+        kinds = [(app, busy) for app in (False, True) for busy in (False, True)]
+        random.shuffle(kinds)
+        for app, busy in kinds:
+            load = live = None
+            on = [True]
+
+            def work():
+                # Again and again, as long as the recording lasts.
+                while on[0]:
+                    p = subprocess.Popen([PROGRAM, "clean", "--overwrite", "-o", at("busy.wav"), at("load.wav")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    while on[0] and p.poll() is None:
+                        time.sleep(0.1)
+                    p.kill(), p.wait()
+                    rounds.append(1)
+
+            rounds = []
+            if busy:
+                load = threading.Thread(target=work, daemon=True)
+                load.start()
+            try:
+                if app:
+                    live = Live("--keep-music", "100", "--delay", "1")
+                    if not MAC:
+                        live.wait("Delay")
+                with Player(path):
+                    live.settle() if app else time.sleep(3)
+                    # Shows when the computer itself stands still.
+                    late, here = [], [True]
+
+                    def watch():
+                        began = last = time.perf_counter()
+                        while here[0]:
+                            time.sleep(0.005)
+                            now = time.perf_counter()
+                            if now - last > 0.03:
+                                late.append((round(now - began, 2), round(1000 * (now - last - 0.005))))
+                            last = now
+
+                    t = threading.Thread(target=watch, daemon=True)
+                    t.start()
+                    y = heard(n)
+                    here[0] = False
+                    t.join()
+                found, faster = events(x, y[RATE // 2 :])
+                print("RESULT", json.dumps({"turn": turn, "app": app, "busy": busy, "rounds": len(rounds), "events": found, "faster": round(faster), "recorder": heard.lost, "late": sorted(late, key=lambda e: -e[1])[:6], "lates": len(late), "said": [s for s in live.lines if "busy" in s] if app else []}), flush=True)
+                if app:
+                    live.stop()
+            except (Exception, SystemExit) as e:
+                print("RESULT", json.dumps({"turn": turn, "app": app, "busy": busy, "error": f"{type(e).__name__}: {e}"}), flush=True)
+            on[0] = False
+            if load:
+                load.join()
+            if live and live.p.poll() is None:
+                live.p.kill(), live.p.wait()
+            time.sleep(1)
+        turn += 1
+
+
 if os.environ.get("GITHUB_ACTIONS") != "true":
     sys.exit("This is made for GitHub's computers only.")
 w, m = speech(45), tones(45)
 words, _, all_ = write("speech.wav", w), write("tones.wav", m), write("all.wav", w + m)
+write("load.wav", np.tile(w + m, 20))
 for step in sys.argv[2:]:
     print(step, flush=True)
     try:

@@ -4,7 +4,7 @@ name: Build
 
 on:
   push:
-    branches: ["**"]
+    branches: ["**", "!measure-sound"]
     tags: ["v*"]
     paths: [".github/**", "Cargo.*", "model/*.bin", "src/**", "tests/**", "tools/*"]
   workflow_dispatch:
