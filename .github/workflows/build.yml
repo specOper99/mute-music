@@ -162,7 +162,7 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then
             powershell -File tools/live_windows.ps1
             choco install ffmpeg-full -y --no-progress
-            python -m pip install -q numpy
+            python -m pip install -q numpy sounddevice
           else
             sh tools/live_mac.sh card
             HOMEBREW_NO_AUTO_UPDATE=1 brew install -q ffmpeg
@@ -173,12 +173,12 @@ jobs:
       - name: Listen
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
-            python tools/live_sound.py out/mute-music/mute-music exact removes quick killed closed app
+            python tools/live_sound.py out/mute-music/mute-music plain exact removes quick killed closed app
           else
             p="out/mute-music/Mute Music.app/Contents/MacOS/mute-music"
             sh tools/live_mac.sh listen
             sh tools/live_mac.sh allow; sleep 6
-            .venv/bin/python tools/live_sound.py "$p" exact removes quick killed app
+            .venv/bin/python tools/live_sound.py "$p" plain exact removes quick killed app
             sh tools/live_mac.sh refuse; sleep 6
             .venv/bin/python tools/live_sound.py "$p" denied
           fi

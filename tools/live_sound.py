@@ -4,7 +4,7 @@
 
 The computer needs a virtual sound card that gives back what is played to it, as
 its only output, and ffmpeg with ffplay. This changes volumes and starts and stops
-programs, so it runs only there. Needs numpy, and sounddevice on the Mac.
+programs, so it runs only there. Needs numpy and sounddevice.
 """
 import json, math, os, re, subprocess, sys, tempfile, threading, time, urllib.request, wave
 import numpy as np
@@ -75,21 +75,59 @@ class Player:
         self.p.kill(), self.p.wait()
 
 
+def microphone():
+    """The other end of the virtual sound card, and its sample rate."""
+    import sounddevice
+
+    if MAC:
+        return "BlackHole 2ch", RATE
+    for i, d in enumerate(sounddevice.query_devices()):
+        if "CABLE Output" in d["name"] and "WASAPI" in sounddevice.query_hostapis(d["hostapi"])["name"]:
+            return i, int(d["default_samplerate"])
+    raise SystemExit(f"the virtual sound card is missing: {sounddevice.query_devices()}")
+
+
+def holes(times, rate):
+    """Where a recording misses sound: (second, ms) for each place. `times` has, for
+    each block, when it came and how many samples there were by then. Blocks may come
+    late, but if all that follow are later than before, something is missing."""
+    late = np.array([(n / rate, 1000 * (t - times[0][0] - n / rate)) for t, n in times])
+    each = [late[(late[:, 0] >= s) & (late[:, 0] < s + 1), 1] for s in range(int(late[-1, 0]))]
+    best = np.array([x.min() for x in each if len(x)])
+    if len(best) < 4:
+        return []
+    # The sound card may have a clock of its own, but not one that is far off.
+    best -= np.clip(np.median(np.diff(best)), -0.5, 0.5) * np.arange(len(best))
+    steps = [(i, best[i:].min() - best[:i].max()) for i in range(1, len(best))]
+    return [(i, ms) for i, ms in steps if ms > 4]
+
+
 def heard(seconds):
     """What comes out of the speakers from now on."""
-    if MAC:
-        # Not with ffmpeg: on a busy Mac it loses pieces of what it records.
-        import sounddevice
+    # Not with ffmpeg: on a busy computer it loses pieces of what it records.
+    import sounddevice
 
-        with sounddevice.InputStream(RATE, device="BlackHole 2ch", channels=2, latency=1.0) as s:
-            got = [s.read(RATE // 10) for _ in range(seconds * 10)]
-        if lost := sum(over for _, over in got):
-            print(f"   the recorder itself lost sound {lost} times", flush=True)
-        return np.concatenate([x for x, _ in got]).mean(1).astype(float)
-    out = at("heard.wav")
-    source = ["-f", "dshow", "-audio_buffer_size", "50", "-i", "audio=CABLE Output (VB-Audio Virtual Cable)"]
-    subprocess.run(["ffmpeg", "-v", "error", "-y", *source, "-t", str(seconds), "-ac", "2", "-ar", str(RATE), "-c:a", "pcm_f32le", out], check=True, stdin=subprocess.DEVNULL, timeout=seconds + 30)
-    return read(out)
+    device, rate = microphone()
+    got, times = [], []
+    with sounddevice.InputStream(rate, device=device, channels=2, latency=1.0) as s:
+        for i in range(seconds * 50):
+            got.append(s.read(rate // 50))
+            times.append((time.perf_counter(), (i + 1) * (rate // 50)))
+    over = sum(o for _, o in got)
+    heard.lost = [f"{ms:.0f} ms near second {i}" for i, ms in holes(times, rate)] + [f"{over} times, says the sound system"] * (over > 0)
+    if heard.lost:
+        print("   the recorder itself lost sound:", ", ".join(heard.lost), flush=True)
+    x = np.concatenate([x for x, _ in got]).mean(1).astype(float)
+    return x if rate == RATE else np.fft.irfft(np.fft.rfft(x), seconds * RATE) * RATE / rate
+
+
+def whole(record):
+    """A recording in which the recorder lost nothing, if one of three is."""
+    for _ in range(3):
+        y = record()
+        if not heard.lost:
+            break
+    return y
 
 
 class Live:
@@ -155,6 +193,40 @@ def like(x, y):
     return best
 
 
+def jumps(places):
+    """Where the sound jumps, from (second, place in the original in seconds)."""
+    return [(at, 1000 * (b - a)) for (_, a), (at, b) in zip(places, places[1:]) if abs(b - a) > 0.002]
+
+
+def tell(found):
+    for at, ms in found:
+        print(f"   at {at:.1f} s: {abs(ms):.1f} ms of the sound {'missing' if ms > 0 else 'too much'}", flush=True)
+
+
+def follow(x, y):
+    """Where each half second of y is in x, less where it should be."""
+    # By its start: all of it is nowhere if the speed is a little different.
+    i, half = place(x, y[: 2 * RATE]), RATE // 2
+    out = []
+    for k in range(0, len(y) - half, half):
+        near = min(max(i + k - half, 0), len(x) - 3 * half)
+        out.append((k / RATE, (near + place(x[near : near + 3 * half], y[k : k + half]) - k) / RATE))
+    return out
+
+
+def plain(all_, words):
+    """The same without live mode, on a busy computer: what jumps here is not its fault."""
+    busy = subprocess.Popen([PROGRAM, "clean", "--overwrite", "-o", at("busy.wav"), all_], stdout=subprocess.DEVNULL)
+    running.append(busy)
+    with Player(all_):
+        time.sleep(2)
+        y = heard(8)[RATE:]
+    busy.kill(), busy.wait()
+    found = jumps(follow(read(all_), y))
+    print(f"   without live mode: {len(found)} jumps", flush=True)
+    tell(found)
+
+
 def say(ok, text):
     print("  ok  " if ok else " FAIL ", text, flush=True)
     failed.append(text) if not ok else None
@@ -196,23 +268,34 @@ def exact(all_, words):
     live = Live("--keep-music", "100", "--delay", "1")
     if not MAC:
         live.wait("Delay")
-    apart = []
-    # GitHub's computers pause now and then; what is wrong here would be so each time.
-    while len(apart) < 2 and not any(abs(a) < 3 for a in apart):
+
+    def record():
         with Player(all_):
             live.settle()
             y = heard(8)
             time.sleep(0.2)
-        y = y[RATE:]
+        return y[RATE:]
+
+    # GitHub's computers pause now and then; what is wrong here would be so each time.
+    for again in [True, False]:
+        y = whole(record)
         first, last = place(x, y[: 2 * RATE]), place(x, y[-2 * RATE :]) - (len(y) - 2 * RATE)
-        apart.append(1000 * (last - first) / RATE)
-    say(abs(apart[-1]) < 3, "nothing missing or doubled: " + ", then ".join(f"{a:.2f} ms apart" for a in apart))
-    z = y[: 2 * RATE]
-    # In short pieces: on Windows the speed follows another clock, a little.
-    pieces = [y[i : i + RATE // 4] for i in range(0, 4 * RATE, RATE // 4)]
-    quality = float(np.median([like(x[k : k + len(p)], p) for p in pieces for k in [place(x, p)]]))
+        apart = 1000 * (last - first) / RATE
+        z = y[: 2 * RATE]
+        # In short pieces: on Windows the speed follows another clock, a little.
+        pieces = [y[i : i + RATE // 4] for i in range(0, 4 * RATE, RATE // 4)]
+        quality = float(np.median([like(x[k : k + len(p)], p) for p in pieces for k in [place(x, p)]]))
+        louder = level(z) - level(x[first : first + len(z)])
+        if abs(apart) < 3 and quality > 30 and abs(louder) < 0.3:
+            break
+        way = [1000 * b for _, b in follow(x, y)]
+        print(f"   {apart:.2f} ms apart, what differs lies {quality:.1f} dB lower, {louder:+.2f} dB; each half second, in ms:", *(f"{b - way[0]:.2f}" for b in way), flush=True)
+        if again:
+            # After a pause the speed is a little different until the delay is as before.
+            time.sleep(40)
+    say(abs(apart) < 3, f"nothing missing or doubled: {apart:.2f} ms apart")
     say(quality > 30, f"the same sound: what differs lies {quality:.1f} dB lower")
-    say(abs(level(z) - level(x[first : first + len(z)])) < 0.3, f"as loud as before: {level(z) - level(x[first : first + len(z)]):+.2f} dB")
+    say(abs(louder) < 0.3, f"as loud as before: {louder:+.2f} dB")
     live.stop()
 
 
@@ -227,9 +310,13 @@ def removes(all_, words, options="--delay 2 --small"):
     live = Live(*options.split())
     if not MAC:
         live.wait("Delay")
-    with Player(all_):
-        live.settle()
-        y = heard(8)[RATE:]
+
+    def record():
+        with Player(all_):
+            live.settle()
+            return heard(8)[RATE:]
+
+    y = whole(record)
     subprocess.run([PROGRAM, "clean", "--overwrite", "-o", at("clean.wav"), all_], check=True, stdout=subprocess.DEVNULL)
     i, half = place(w, y), RATE // 2
     voice, left, file, places = [], [], [], []
@@ -247,12 +334,15 @@ def removes(all_, words, options="--delay 2 --small"):
             continue
         share = lambda z: np.abs(np.linalg.lstsq(np.stack([a, b], 1), z, rcond=None)[0])
         (v, t), (f, _) = share(y[k : k + half]), share(clean[j : j + half])
-        voice.append(v), left.append(t), file.append(f), places.append((j - k) / RATE)
-    jumps = int(np.sum(np.abs(np.diff(places)) > 0.002))
+        voice.append(v), left.append(t), file.append(f), places.append((k / RATE, (j - k) / RATE))
+    found = jumps(places)
+    tell(found)
     say(len(voice) >= 4 and np.median(voice) > 0.85 * np.median(file), f"the voice stays: {100 * np.median(voice):.0f} %, in a file {100 * np.median(file):.0f} % ({len(voice)} pieces)")
     say(np.median(left) < 0.1, f"the tones go: {100 * np.median(left):.1f} % left")
-    say(jumps <= 2, f"in one piece: {jumps} gaps")
+    say(len(found) <= 2, f"in one piece: {len(found)} gaps")
     live.stop()
+    if len(found) > 2:
+        plain(all_, words)
     usual(all_, "after the end")
 
 
