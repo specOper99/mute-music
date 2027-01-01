@@ -3,3 +3,7 @@
 /.dev
 __pycache__/
 *.pyc
+# made from the files next to them, see ad/README.md
+/ad/*.mp4
+/ad/assets/sound.wav
+/ad/.hyperframes
