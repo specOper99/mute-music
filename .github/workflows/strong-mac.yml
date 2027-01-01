@@ -1,0 +1,52 @@
+# One-off: does the strong model work on GitHub's Macs, and how fast is it?
+name: Strong on Macs
+on:
+  push:
+    branches: [try-strong-on-mac]
+permissions:
+  contents: read
+jobs:
+  strong:
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [macos-15, macos-26]
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 25
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      STRONG_TIMES: 4
+    steps:
+      - uses: actions/checkout@v7
+      - run: system_profiler SPDisplaysDataType; sw_vers
+      - name: Every program alone
+        run: cargo test --release --locked --lib programs -- --nocapture
+      - name: Get the model as a user would
+        run: |
+          cargo build --release --locked
+          target/release/mute-music get strong
+          ls -l ~/.local/share/mute-music
+      - name: The whole model
+        if: always()
+        run: |
+          say -o v.aiff "The quick brown fox jumps over the lazy dog, and then it rests for a while."
+          afconvert -f WAVE -d LEI16@44100 -c 1 v.aiff v.wav
+          python3 - <<'PY'
+          import random, struct, wave
+          n = 303 * 441; random.seed(1)
+          w = wave.open("v.wav"); d = w.readframes(n); v = struct.unpack("<%dh" % (len(d) // 2), d)
+          v = v + (0,) * (n - len(v))
+          x = [s / 32768 + 0.03 * random.gauss(0, 1) for s in v]
+          open("in.f32", "wb").write(struct.pack("<%df" % (2 * n), *(y for s in x for y in (s, s))))
+          PY
+          STRONG=~/.local/share/mute-music/strong.bin STRONG_IN=in.f32 STRONG_OUT=out.f32 cargo test --release --locked --lib whole_model -- --nocapture
+      - name: How fast the app is with it
+        if: always()
+        run: target/release/mute-music bench --strong
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ matrix.on }}
+          path: |
+            in.f32
+            out.f32
