@@ -130,6 +130,11 @@ def whole(record):
     return y
 
 
+# GitHub's computers stand still now and then: on its Macs about one recording in eight
+# has a fault for that reason. What is always wrong is wrong in each of these tries.
+TRIES = 5
+
+
 class Live:
     def __init__(self, *options):
         self.p = subprocess.Popen([PROGRAM, "live", "--tied", *options], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -297,8 +302,7 @@ def exact(all_, words):
         pieces = [y[i : i + RATE // 4] for i in range(0, 4 * RATE, RATE // 4)]
         return float(np.median([like(x[k : k + len(p)], p) for p in pieces for k in [place(x, p)]]))
 
-    # GitHub's computers pause now and then; what is wrong here would be so each time.
-    for again in [True, False]:
+    for tries in range(1, TRIES + 1):
         y = whole(record)
         first, last = place(x, y[: 2 * RATE]), place(x, y[-2 * RATE :]) - (len(y) - 2 * RATE)
         apart = 1000 * (last - first) / RATE
@@ -309,7 +313,7 @@ def exact(all_, words):
             break
         way = [1000 * b for _, b in follow(x, y)]
         print(f"   {apart:.2f} ms apart, what differs lies {quality:.1f} dB lower, {louder:+.2f} dB; each half second, in ms:", *(f"{b - way[0]:.2f}" for b in way), flush=True)
-        if again:
+        if tries < TRIES and not MAC:
             # After a pause the speed is a little different until the delay is as before.
             time.sleep(40)
     live.stop()
@@ -317,7 +321,7 @@ def exact(all_, words):
         # After a jump the virtual sound card may have another speed from then on. Only
         # as much as it has without live mode is taken out.
         quality = alike(slower(y, plain(all_, words)))
-    say(abs(apart) < 3, f"nothing missing or doubled: {apart:.2f} ms apart")
+    say(abs(apart) < 3, f"nothing missing or doubled: {apart:.2f} ms apart (try {tries} of {TRIES})")
     say(quality > 30, f"the same sound: what differs lies {quality:.1f} dB lower")
     say(abs(louder) < 0.3, f"as loud as before: {louder:+.2f} dB")
 
@@ -329,6 +333,8 @@ def quick(all_, words):
 
 def removes(all_, words, options="--delay 2 --small"):
     x, w, m = read(all_), read(words), read(at("tones.wav"))
+    subprocess.run([PROGRAM, "clean", "--overwrite", "-o", at("clean.wav"), all_], check=True, stdout=subprocess.DEVNULL)
+    clean, half = read(at("clean.wav")), RATE // 2
     # GitHub's Macs are slow.
     live = Live(*options.split())
     if not MAC:
@@ -339,30 +345,37 @@ def removes(all_, words, options="--delay 2 --small"):
             live.settle()
             return heard(8)[RATE:]
 
-    y = whole(record)
-    subprocess.run([PROGRAM, "clean", "--overwrite", "-o", at("clean.wav"), all_], check=True, stdout=subprocess.DEVNULL)
-    i, half = place(w, y), RATE // 2
-    voice, left, file, places = [], [], [], []
-    # In pieces, each at its own place: when the computer is too busy, the sound gets
-    # later. Compared with the file cleaned at leisure, because the networks do not keep
-    # all of an artificial voice.
-    clean = read(at("clean.wav"))
-    for k in range(0, len(y) - half, half):
-        near = i + k - half
-        if near < 0 or near + 3 * half > len(w):
-            continue
-        j = near + place(w[near : near + 2 * half], y[k : k + half])
-        a, b = w[j : j + half], m[j : j + half]
-        if len(a) < half or level(a) < level(w) - 3:
-            continue
-        share = lambda z: np.abs(np.linalg.lstsq(np.stack([a, b], 1), z, rcond=None)[0])
-        (v, t), (f, _) = share(y[k : k + half]), share(clean[j : j + half])
-        voice.append(v), left.append(t), file.append(f), places.append((k / RATE, (j - k) / RATE))
-    found = jumps(places)
-    tell(found)
-    say(len(voice) >= 4 and np.median(voice) > 0.85 * np.median(file), f"the voice stays: {100 * np.median(voice):.0f} %, in a file {100 * np.median(file):.0f} % ({len(voice)} pieces)")
-    say(np.median(left) < 0.1, f"the tones go: {100 * np.median(left):.1f} % left")
-    say(len(found) <= 2, f"in one piece: {len(found)} gaps")
+    def parts(y):
+        """How much of the voice and of the tones is left, how much of the voice in the
+        file, and where the sound jumps."""
+        # In pieces, each at its own place: when the computer is too busy, the sound gets
+        # later. Compared with the file cleaned at leisure, because the networks do not
+        # keep all of an artificial voice.
+        i, voice, left, file, places = place(w, y), [], [], [], []
+        for k in range(0, len(y) - half, half):
+            near = i + k - half
+            if near < 0 or near + 3 * half > len(w):
+                continue
+            j = near + place(w[near : near + 2 * half], y[k : k + half])
+            a, b = w[j : j + half], m[j : j + half]
+            if len(a) < half or level(a) < level(w) - 3:
+                continue
+            share = lambda z: np.abs(np.linalg.lstsq(np.stack([a, b], 1), z, rcond=None)[0])
+            (v, t), (f, _) = share(y[k : k + half]), share(clean[j : j + half])
+            voice.append(v), left.append(t), file.append(f), places.append((k / RATE, (j - k) / RATE))
+        return voice, left, file, jumps(places)
+
+    for tries in range(1, TRIES + 1):
+        voice, left, file, found = parts(whole(record))
+        tell(found)
+        stays = len(voice) >= 4 and np.median(voice) > 0.85 * np.median(file)
+        go = len(left) > 0 and np.median(left) < 0.1
+        if stays and go and len(found) <= 2:
+            break
+        print(f"   {len(voice)} pieces, {len(found)} gaps, the voice {'stays' if stays else 'does not stay'}, the tones {'go' if go else 'do not go'}", flush=True)
+    say(stays, f"the voice stays: {100 * np.median(voice):.0f} %, in a file {100 * np.median(file):.0f} % ({len(voice)} pieces)")
+    say(go, f"the tones go: {100 * np.median(left):.1f} % left")
+    say(len(found) <= 2, f"in one piece: {len(found)} gaps (try {tries} of {TRIES})")
     live.stop()
     if len(found) > 2:
         plain(all_, words)
