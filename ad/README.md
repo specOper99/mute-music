@@ -8,6 +8,13 @@ There are four versions: wide (1920x1080) and upright for phones (1080x1920), ea
 English and Arabic. All are the same film; the upright ones have places of their own
 for everything, and in Arabic the picture runs from right to left.
 
+| | Wide | Upright |
+|---|---|---|
+| English | [`mute-music-ad.mp4`](mute-music-ad.mp4) | [`mute-music-ad-tall.mp4`](mute-music-ad-tall.mp4) |
+| Arabic | [`mute-music-ad-ar.mp4`](mute-music-ad-ar.mp4) | [`mute-music-ad-tall-ar.mp4`](mute-music-ad-tall-ar.mp4) |
+
+They are made from these files:
+
 | | |
 |---|---|
 | `index.html` | the scenes, the words on the screen in both languages (`data-ar`) and the app's window |
@@ -22,7 +29,7 @@ scipy. In this folder:
 ```bash
 python3 sound.py && python3 sound.py ar && python3 make.py
 DO_NOT_TRACK=1 npx hyperframes@0.10.85 render --quality delivery -o large.mp4
-ffmpeg -i large.mp4 -c:v libx264 -crf 24 -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart mute-music-ad.mp4
+ffmpeg -i large.mp4 -c:v libx264 -preset veryslow -tune animation -crf 28 -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart mute-music-ad.mp4
 ```
 
 This makes the wide English one. For the others, add `-c wide-ar.html`, `-c tall.html` or
